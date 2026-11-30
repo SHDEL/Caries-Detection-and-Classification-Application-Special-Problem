@@ -47,6 +47,9 @@ func InitDB() *gorm.DB {
 
 	DB = db
 	fmt.Println(" เชื่อมต่อ PostgreSQL และ Migrate ตารางตาม ER-Diagram สำเร็จเรียบร้อย")
+
+	SeedMockData(db)
+
 	return db
 }
 

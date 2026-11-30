@@ -2,6 +2,7 @@ package main
 
 import (
 	"app-backend/internal/database"
+	"app-backend/internal/handlers"
 	"app-backend/internal/middleware"
 	"log"
 	"net/http"
@@ -62,13 +63,6 @@ func main() {
 	api := r.Group("/api/v1")
 	api.Use(middleware.AuthRequired())
 	{
-		api.GET("/remote-control", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{
-				"status":  "success",
-				"message": "Remote Control Test Success",
-			})
-		})
-
 		// เช็กโปรไฟล์ตนเอง
 		api.GET("/me", func(c *gin.Context) {
 			user, exists := c.Get("currentUser")
@@ -81,6 +75,14 @@ func main() {
 				"user":    user,
 			})
 		})
+
+		// 1. หน้าแรก (Home/Dashboard)
+		api.GET("/tips", handlers.GetDentalTips)
+		api.GET("/dashboard/summary", handlers.GetDashboardSummary)
+
+		// 2. หน้าประวัติ (History) และรายละเอียดผลตรวจ
+		api.GET("/records", handlers.GetHistoryRecords)
+		api.GET("/records/:id", handlers.GetRecordDetail)
 	}
 
 	// รันเซิร์ฟเวอร์ที่ localhost:8080
