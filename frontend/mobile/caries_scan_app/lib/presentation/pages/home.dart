@@ -42,7 +42,13 @@ class _HomePageState extends State<HomePage> {
   Widget _buildCurrentPage() {
     switch (_currentIndex) {
       case 0:
-        return const HomeDashboardPage();
+        return HomeDashboardPage(
+          onScanTap: () {
+            setState(() {
+              _currentIndex = 1;
+            });
+          },
+        );
       case 1:
         return ScanGuidePage(
           onScanPressed: () {
@@ -56,6 +62,7 @@ class _HomePageState extends State<HomePage> {
       case 2:
         if (_selectedRecordId != null) {
           return RecordDetailPage(
+            recordId: _selectedRecordId,
             recordTitle: 'ผลการตรวจครั้งที่ $_selectedRecordId',
             onBack: () {
               setState(() {

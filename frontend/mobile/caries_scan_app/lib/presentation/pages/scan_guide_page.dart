@@ -1,16 +1,37 @@
+import 'package:caries_scan_app/presentation/pages/camera_scan_page.dart';
 import 'package:caries_scan_app/presentation/widgets/app_card.dart';
 import 'package:caries_scan_app/presentation/widgets/checkerboard_box.dart';
 import 'package:caries_scan_app/presentation/widgets/primary_app_button.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 /// [ScanGuidePage] หน้าแนะนำการถ่ายภาพช่องปากด้วย AI (ตามรูปที่ 2)
+/// เมื่อกดปุ่ม "Let's scan" จะเปิดหน้ากล้อง [CameraScanPage] สำหรับถ่ายภาพ 3 มุม
 class ScanGuidePage extends StatelessWidget {
   final VoidCallback? onScanPressed;
+  final void Function(List<XFile> capturedFiles)? onScanCompleted;
 
   const ScanGuidePage({
     this.onScanPressed,
+    this.onScanCompleted,
     super.key,
   });
+
+  Future<void> _openCameraScan(BuildContext context) async {
+    final result = await Navigator.of(context).push<List<XFile>>(
+      MaterialPageRoute(
+        builder: (context) => const CameraScanPage(),
+      ),
+    );
+
+    if (result != null && result.isNotEmpty) {
+      if (onScanCompleted != null) {
+        onScanCompleted!(result);
+      } else if (onScanPressed != null) {
+        onScanPressed!();
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,11 +125,11 @@ class ScanGuidePage extends StatelessWidget {
                 ),
               ),
 
-              // Bottom Button using PrimaryAppButton
+              // Bottom Button using PrimaryAppButton -> Opens CameraScanPage
               PrimaryAppButton(
                 text: "Let’s scan",
                 padding: const EdgeInsets.symmetric(vertical: 20),
-                onPressed: onScanPressed ?? () {},
+                onPressed: () => _openCameraScan(context),
               ),
               const SizedBox(height: 12),
             ],

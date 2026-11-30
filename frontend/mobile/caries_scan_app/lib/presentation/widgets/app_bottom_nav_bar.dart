@@ -32,10 +32,10 @@ class AppBottomNavBar extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildNavItem(0, Icons.home_outlined, Icons.home_rounded),
-              _buildNavItem(1, Icons.camera_alt_outlined, Icons.camera_alt_rounded),
-              _buildNavItem(2, Icons.assignment_outlined, Icons.assignment_rounded),
-              _buildNavItem(3, Icons.person_outline_rounded, Icons.person_rounded),
+              _buildNavItem(0, 'assets/icons/Home.png'),
+              _buildNavItem(1, 'assets/icons/Camera.png'),
+              _buildNavItem(2, 'assets/icons/Medical_record.png'),
+              _buildNavItem(3, 'assets/icons/User_alt.png'),
             ],
           ),
         ),
@@ -43,16 +43,17 @@ class AppBottomNavBar extends StatelessWidget {
     );
   }
 
-  Widget _buildNavItem(int index, IconData outlineIcon, IconData solidIcon) {
+  Widget _buildNavItem(int index, String assetPath) {
     final isSelected = currentIndex == index;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => onTap(index),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        child: Icon(
-          isSelected ? solidIcon : outlineIcon,
-          size: 28,
+        child: Image.asset(
+          assetPath,
+          width: 26,
+          height: 26,
           color: isSelected ? AppColors.primary : const Color(0xFF8E8E93),
         ),
       ),

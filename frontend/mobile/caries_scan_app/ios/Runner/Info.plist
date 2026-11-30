@@ -45,5 +45,9 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>ต้องการเข้าถึงกล้องเพื่อถ่ายภาพช่องปากสำหรับตรวจจับฟันผุด้วย AI</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ต้องการเข้าถึงคลังรูปภาพเพื่อเลือกรูปถ่ายช่องปากสำหรับตรวจจับฟันผุด้วย AI</string>
 </dict>
 </plist>
