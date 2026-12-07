@@ -1,9 +1,11 @@
 import 'package:caries_scan_app/models/dashboard_summary.dart';
 import 'package:caries_scan_app/models/dental_tip.dart';
 import 'package:caries_scan_app/models/record_model.dart';
+import 'package:caries_scan_app/models/tongue_record_model.dart';
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
 
 /// [ApiService] Service สำหรับติดต่อ REST API ของระบบ Go Backend
 /// ออกแบบเป็น Singleton Instance ตาม Best Practice
@@ -18,24 +20,24 @@ class ApiService {
   Dio get dio => _dio;
 
   ApiService._internal()
-      : _dio = Dio(
-          BaseOptions(
-            baseUrl: _resolveBaseUrl(),
-            connectTimeout: const Duration(seconds: 10),
-            receiveTimeout: const Duration(seconds: 10),
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-          ),
-        ) {
+    : _dio = Dio(
+        BaseOptions(
+          baseUrl: _resolveBaseUrl(),
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 10),
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+        ),
+      ) {
     // แนบ Firebase ID Token อัตโนมัติในทุก Request ผ่าน Interceptor
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           try {
-            final idToken =
-                await FirebaseAuth.instance.currentUser?.getIdToken();
+            final idToken = await FirebaseAuth.instance.currentUser
+                ?.getIdToken();
             if (idToken != null && idToken.isNotEmpty) {
               options.headers['Authorization'] = 'Bearer $idToken';
             }
@@ -52,13 +54,30 @@ class ApiService {
     );
   }
 
+  /// Origin หลักของ Backend (ใช้สำหรับแสดงรูปภาพจาก /uploads)
+  static String get baseOrigin {
+    if (kIsWeb) return 'http://localhost:8080';
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://localhost:8080';
+    }
+    return 'http://localhost:8080';
+  }
+
+  /// แปลง relative path (เช่น /uploads/xxx.jpg) เป็น URL เต็ม
+  static String resolveImageUrl(String url) {
+    if (url.isEmpty) return '';
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return url;
+    }
+    if (url.startsWith('/')) {
+      return '$baseOrigin$url';
+    }
+    return '$baseOrigin/$url';
+  }
+
   /// คำนวณ Base URL อัตโนมัติตาม Platform (Android Emulator ใช้ 10.0.2.2, Web/Desktop/iOS ใช้ localhost)
   static String _resolveBaseUrl() {
-    if (kIsWeb) return 'http://localhost:8080/api/v1';
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:8080/api/v1';
-    }
-    return 'http://localhost:8080/api/v1';
+    return '$baseOrigin/api/v1';
   }
 
   // ============================================================
@@ -122,5 +141,87 @@ class ApiService {
       return RecordModel.fromJson(data['data'] as Map<String, dynamic>);
     }
     throw Exception('ไม่พบข้อมูลผลการตรวจ ID: $id');
+  }
+
+  /// อัปโหลดรูปภาพ 3 มุมเพื่อวิเคราะห์ด้วย Mock AI และบันทึกผลลงฐานข้อมูล: POST /api/v1/records
+  Future<RecordModel> createScanRecord(List<XFile> images) async {
+    final formData = FormData();
+
+    for (int i = 0; i < images.length; i++) {
+      final file = images[i];
+      final bytes = await file.readAsBytes();
+      final filename = file.name.isNotEmpty ? file.name : 'angle_$i.jpg';
+      formData.files.add(
+        MapEntry('images', MultipartFile.fromBytes(bytes, filename: filename)),
+      );
+    }
+
+    final response = await _dio.post(
+      '/records',
+      data: formData,
+      options: Options(
+        contentType: 'multipart/form-data',
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+      ),
+    );
+
+    final data = response.data;
+    if (data is Map<String, dynamic> && data['data'] is Map<String, dynamic>) {
+      return RecordModel.fromJson(data['data'] as Map<String, dynamic>);
+    }
+    throw Exception('ไม่สามารถอ่านข้อมูลผลการตรวจที่สร้างขึ้นได้');
+  }
+
+  // ============================================================
+  // 3. ระบบตรวจสุขภาพลิ้น (Tongue Screening - 8 Labels)
+  // ============================================================
+
+  /// อัปโหลดรูปภาพลิ้น 1 มุมเพื่อจำแนก 8 Labels ด้วย Mock AI: POST /api/v1/tongue-records
+  Future<TongueRecordModel> createTongueRecord(XFile image) async {
+    final bytes = await image.readAsBytes();
+    final filename = image.name.isNotEmpty ? image.name : 'tongue.jpg';
+
+    final formData = FormData.fromMap({
+      'image': MultipartFile.fromBytes(bytes, filename: filename),
+    });
+
+    final response = await _dio.post(
+      '/tongue-records',
+      data: formData,
+      options: Options(
+        contentType: 'multipart/form-data',
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+      ),
+    );
+
+    final data = response.data;
+    if (data is Map<String, dynamic> && data['data'] is Map<String, dynamic>) {
+      return TongueRecordModel.fromJson(data['data'] as Map<String, dynamic>);
+    }
+    throw Exception('ไม่สามารถอ่านข้อมูลผลการตรวจลิ้นที่สร้างขึ้นได้');
+  }
+
+  /// ดึงประวัติการสแกนลิ้นทั้งหมด GET /api/v1/tongue-records
+  Future<List<TongueRecordModel>> getTongueRecords() async {
+    final response = await _dio.get('/tongue-records');
+    final data = response.data;
+    if (data is Map<String, dynamic> && data['data'] is List) {
+      return (data['data'] as List)
+          .map((e) => TongueRecordModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    return [];
+  }
+
+  /// ดึงรายละเอียดผลการตรวจลิ้นรายรอบตาม ID: GET /api/v1/tongue-records/:id
+  Future<TongueRecordModel> getTongueRecordDetail(int id) async {
+    final response = await _dio.get('/tongue-records/$id');
+    final data = response.data;
+    if (data is Map<String, dynamic> && data['data'] is Map<String, dynamic>) {
+      return TongueRecordModel.fromJson(data['data'] as Map<String, dynamic>);
+    }
+    throw Exception('ไม่พบข้อมูลผลการตรวจลิ้น ID: $id');
   }
 }

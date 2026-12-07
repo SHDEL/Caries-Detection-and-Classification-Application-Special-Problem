@@ -36,7 +36,15 @@ func main() {
 		log.Fatalf("Init Firebase Auth failed: %v", err)
 	}
 
+	// สร้างโฟลเดอร์ uploads หากยังไม่มี
+	if err := os.MkdirAll("uploads", os.ModePerm); err != nil {
+		log.Fatalf("ไม่สามารถสร้างโฟลเดอร์ uploads ได้: %v", err)
+	}
+
 	r := gin.Default()
+
+	// เปิด Static Route สำหรับดึงรูปภาพที่อัปโหลด
+	r.Static("/uploads", "./uploads")
 
 	// ตั้งค่า CORS สำหรับเชื่อมต่อกับ Flutter Mobile
 	r.Use(func(c *gin.Context) {
@@ -80,9 +88,18 @@ func main() {
 		api.GET("/tips", handlers.GetDentalTips)
 		api.GET("/dashboard/summary", handlers.GetDashboardSummary)
 
-		// 2. หน้าประวัติ (History) และรายละเอียดผลตรวจ
+		// 2. หน้าประวัติ (History) และรายละเอียดผลตรวจฟัน
 		api.GET("/records", handlers.GetHistoryRecords)
 		api.GET("/records/:id", handlers.GetRecordDetail)
+		api.POST("/records", handlers.CreateScanRecord)
+
+		// 3. ระบบตรวจสุขภาพลิ้น (Tongue Screening)
+		api.GET("/tongue-records", handlers.GetTongueRecords)
+		api.GET("/tongue-records/:id", handlers.GetTongueRecordDetail)
+		api.POST("/tongue-records", handlers.CreateTongueRecord)
+
+		// 4. อัปโหลดรูปภาพเดี่ยว/หลายไฟล์
+		api.POST("/uploads", handlers.UploadImages)
 	}
 
 	// รันเซิร์ฟเวอร์ที่ localhost:8080

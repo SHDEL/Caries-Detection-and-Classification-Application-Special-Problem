@@ -21,8 +21,9 @@ type User struct {
 	Username  string    `gorm:"column:username;size:100;not null" json:"username"`
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 
-	// Relationships: 1 User Scan ได้ M Records
-	Records []Record `gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"records,omitempty"`
+	// Relationships: 1 User Scan ได้ M Records (ทั้งฟันและลิ้น)
+	Records       []Record       `gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"records,omitempty"`
+	TongueRecords []TongueRecord `gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"tongueRecords,omitempty"`
 }
 
 // Record ผลการสแกน/ตรวจคัดกรองแต่ละรอบ
@@ -73,4 +74,58 @@ type ExportedRecord struct {
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 
 	Record *Record `gorm:"foreignKey:RecordID" json:"record,omitempty"`
+}
+
+// ============================================================================
+// Tongue Screening Models (แยกตารางสำหรับการตรวจสุขภาพลิ้น 8 คุณลักษณะ)
+// ============================================================================
+
+type TongueLabelEnum string
+
+const (
+	TongueLabelPale       TongueLabelEnum = "TonguePale"
+	TongueLabelTipSideRed TongueLabelEnum = "TipSideRed"
+	TongueLabelSpot       TongueLabelEnum = "Spot"
+	TongueLabelEcchymosis TongueLabelEnum = "Ecchymosis"
+	TongueLabelCrack      TongueLabelEnum = "Crack"
+	TongueLabelToothmark  TongueLabelEnum = "Toothmark"
+	TongueLabelFurThick   TongueLabelEnum = "FurThick"
+	TongueLabelFurYellow  TongueLabelEnum = "FurYellow"
+)
+
+// AllTongueLabels รายการคุณลักษณะของลิ้นทั้ง 8 ข้อตามลำดับมาตรฐาน
+var AllTongueLabels = []TongueLabelEnum{
+	TongueLabelPale,
+	TongueLabelTipSideRed,
+	TongueLabelSpot,
+	TongueLabelEcchymosis,
+	TongueLabelCrack,
+	TongueLabelToothmark,
+	TongueLabelFurThick,
+	TongueLabelFurYellow,
+}
+
+// TongueRecord ผลการสแกน/ตรวจคัดกรองลิ้นแต่ละรอบ
+type TongueRecord struct {
+	ID            uint      `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID        uint      `gorm:"column:user_id;index;not null" json:"userId"`
+	ImageURL      string    `gorm:"column:image_url;type:text;not null" json:"imageUrl"`
+	DetectedCount int       `gorm:"column:detected_count;default:0" json:"detectedCount"`
+	CreatedAt     time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
+
+	// Relationships
+	User     *User           `gorm:"foreignKey:UserID" json:"user,omitempty"`
+	Features []TongueFeature `gorm:"foreignKey:TongueRecordID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"features,omitempty"`
+}
+
+// TongueFeature ผลการจำแนกลักษณะลิ้นรายข้อ (ครบทั้ง 8 Labels ในแต่ละรอบ)
+type TongueFeature struct {
+	ID             uint            `gorm:"primaryKey;autoIncrement" json:"id"`
+	TongueRecordID uint            `gorm:"column:tongue_record_id;index;not null" json:"tongueRecordId"`
+	Label          TongueLabelEnum `gorm:"column:label;type:varchar(40);not null" json:"label"`
+	IsDetected     bool            `gorm:"column:is_detected;default:false" json:"isDetected"`
+	Confidence     float64         `gorm:"column:confidence;default:0" json:"confidence"`
+	CreatedAt      time.Time       `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
+
+	TongueRecord *TongueRecord `gorm:"foreignKey:TongueRecordID" json:"tongueRecord,omitempty"`
 }

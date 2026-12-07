@@ -1,27 +1,36 @@
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
+import 'package:caries_scan_app/models/record_model.dart';
+import 'package:caries_scan_app/models/tongue_record_model.dart';
 import 'package:caries_scan_app/presentation/theme/app_colors.dart';
 import 'package:caries_scan_app/presentation/widgets/app_card.dart';
 import 'package:caries_scan_app/presentation/widgets/outline_app_button.dart';
 import 'package:caries_scan_app/presentation/widgets/primary_app_button.dart';
+import 'package:caries_scan_app/services/api_service.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-/// ข้อมูลแต่ละมุมของการถ่ายภาพช่องปาก (3 มุม)
+/// โหมดการสแกน: ตรวจฟัน (3 มุม) หรือ ตรวจลิ้น (1 มุม)
+enum ScanMode {
+  teeth,
+  tongue,
+}
+
+/// ข้อมูลแต่ละมุมของการถ่ายภาพ
 class ScanAngleInfo {
   final int index;
   final String shortTitle;
   final String fullTitle;
   final String instruction;
-  final IconData icon;
+  final bool isHorizontalOval;
 
   const ScanAngleInfo({
     required this.index,
     required this.shortTitle,
     required this.fullTitle,
     required this.instruction,
-    required this.icon,
+    this.isHorizontalOval = false,
   });
 }
 
@@ -36,12 +45,28 @@ class CapturedAnglePhoto {
   });
 }
 
-/// [CameraScanPage] หน้ากล้องถ่ายภาพช่องปาก 3 มุม พร้อมพรีวิวก่อนส่งวิเคราะห์ด้วย AI
+/// ผลลัพธ์จากการส่งวิเคราะห์ (รองรับทั้งผลตรวจฟันและผลตรวจลิ้น)
+class ScanSubmissionResult {
+  final RecordModel? teethRecord;
+  final TongueRecordModel? tongueRecord;
+
+  const ScanSubmissionResult({
+    this.teethRecord,
+    this.tongueRecord,
+  });
+}
+
+/// [CameraScanPage] หน้ากล้องเต็มจอแบบเรียบง่าย พร้อมกรอบไกด์วงรี (รองรับทั้งโหมดฟันและลิ้น)
 class CameraScanPage extends StatefulWidget {
-  final void Function(List<XFile> capturedFiles)? onScanSubmitted;
+  final ScanMode mode;
+  final void Function(RecordModel createdRecord)? onScanSubmitted;
+  final void Function(TongueRecordModel createdTongueRecord)?
+      onTongueScanSubmitted;
 
   const CameraScanPage({
+    this.mode = ScanMode.teeth,
     this.onScanSubmitted,
+    this.onTongueScanSubmitted,
     super.key,
   });
 
@@ -51,29 +76,39 @@ class CameraScanPage extends StatefulWidget {
 
 class _CameraScanPageState extends State<CameraScanPage>
     with WidgetsBindingObserver {
-  static const List<ScanAngleInfo> _angles = [
+  static const List<ScanAngleInfo> _teethAngles = [
     ScanAngleInfo(
       index: 0,
       shortTitle: 'ด้านหน้า',
-      fullTitle: 'มุมที่ 1: ฟันด้านหน้า (Front View)',
-      instruction: 'กัดฟันเบา ๆ และยิ้มกว้างให้เห็นฟันหน้าทั้งบนและล่างชัดเจน',
-      icon: Icons.sentiment_satisfied_alt_rounded,
+      fullTitle: 'ฟันด้านหน้า',
+      instruction: 'ยิ้มให้เห็นฟันหน้าในกรอบวงรี',
+      isHorizontalOval: true,
     ),
     ScanAngleInfo(
       index: 1,
       shortTitle: 'ฟันบน',
-      fullTitle: 'มุมที่ 2: ฟันด้านบน (Upper Arch)',
-      instruction: 'อ้าปากกว้างและเงยหน้าเล็กน้อย ให้เห็นด้านบดเคี้ยวของฟันบน',
-      icon: Icons.keyboard_arrow_up_rounded,
+      fullTitle: 'ฟันด้านบน',
+      instruction: 'อ้าปากและเงยหน้าเล็กน้อยให้เห็นฟันบน',
     ),
     ScanAngleInfo(
       index: 2,
       shortTitle: 'ฟันล่าง',
-      fullTitle: 'มุมที่ 3: ฟันด้านล่าง (Lower Arch)',
-      instruction: 'อ้าปากกว้างและก้มหน้าเล็กน้อย ให้เห็นด้านบดเคี้ยวของฟันล่าง',
-      icon: Icons.keyboard_arrow_down_rounded,
+      fullTitle: 'ฟันด้านล่าง',
+      instruction: 'อ้าปากและก้มหน้าเล็กน้อยให้เห็นฟันล่าง',
     ),
   ];
+
+  static const List<ScanAngleInfo> _tongueAngles = [
+    ScanAngleInfo(
+      index: 0,
+      shortTitle: 'ลิ้น',
+      fullTitle: 'ภาพถ่ายลิ้น',
+      instruction: 'แลบลิ้นออกมาตรง ๆ ให้อยู่ในกรอบวงรี',
+    ),
+  ];
+
+  List<ScanAngleInfo> get _angles =>
+      widget.mode == ScanMode.tongue ? _tongueAngles : _teethAngles;
 
   final ImagePicker _imagePicker = ImagePicker();
 
@@ -132,7 +167,7 @@ class _CameraScanPageState extends State<CameraScanPage>
         setState(() {
           _isInitializingCamera = false;
           _isCameraInitialized = false;
-          _cameraError = 'ไม่พบอุปกรณ์กล้อง สามารถเลือกรูปถ่ายจากคลังภาพแทนได้';
+          _cameraError = 'ไม่พบอุปกรณ์กล้อง สามารถเลือกรูปจากคลังภาพแทนได้';
         });
         return;
       }
@@ -143,7 +178,7 @@ class _CameraScanPageState extends State<CameraScanPage>
       setState(() {
         _isInitializingCamera = false;
         _isCameraInitialized = false;
-        _cameraError = 'ไม่สามารถเปิดใช้งานกล้องได้ กรุณาอนุญาตสิทธิ์การใช้กล้อง หรือเลือกจากคลังภาพ';
+        _cameraError = 'ไม่สามารถเปิดกล้องได้ กรุณาอนุญาตสิทธิ์การใช้กล้อง';
       });
     }
   }
@@ -167,9 +202,7 @@ class _CameraScanPageState extends State<CameraScanPage>
       await controller.initialize();
       try {
         await controller.setFlashMode(_flashMode);
-      } catch (_) {
-        // บางอุปกรณ์หรือกล้องหน้าไม่รองรับ FlashMode
-      }
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _isCameraInitialized = true;
@@ -283,7 +316,6 @@ class _CameraScanPageState extends State<CameraScanPage>
     setState(() {
       _capturedPhotos[_currentAngleIndex] = photo;
 
-      // หากยังถ่ายไม่ครบ 3 มุม ให้เลื่อนไปยังมุมถัดไปที่ยังว่างอยู่โดยอัตโนมัติ
       if (_capturedPhotos.length < _angles.length) {
         for (int i = 0; i < _angles.length; i++) {
           if (!_capturedPhotos.containsKey(i)) {
@@ -292,7 +324,6 @@ class _CameraScanPageState extends State<CameraScanPage>
           }
         }
       } else {
-        // ถ่ายครบทั้ง 3 มุมแล้ว เปิดหน้าพรีวิวตรวจสอบรูปภาพ
         _isReviewMode = true;
       }
     });
@@ -306,7 +337,6 @@ class _CameraScanPageState extends State<CameraScanPage>
     });
 
     try {
-      // ปิดไฟแฟลชก่อนออกจากหน้ากล้อง
       try {
         await _cameraController?.setFlashMode(FlashMode.off);
       } catch (_) {}
@@ -316,15 +346,30 @@ class _CameraScanPageState extends State<CameraScanPage>
         (index) => _capturedPhotos[index]!.file,
       );
 
-      // จำลองเวลาส่งประมวลผล AI สั้น ๆ เพื่อให้ UX สมบูรณ์
-      await Future.delayed(const Duration(milliseconds: 800));
-
-      if (!mounted) return;
-
-      if (widget.onScanSubmitted != null) {
-        widget.onScanSubmitted!(files);
+      if (widget.mode == ScanMode.tongue) {
+        final createdTongue =
+            await ApiService.instance.createTongueRecord(files.first);
+        if (!mounted) return;
+        widget.onTongueScanSubmitted?.call(createdTongue);
+        Navigator.of(context).pop(
+          ScanSubmissionResult(tongueRecord: createdTongue),
+        );
+      } else {
+        final createdRecord = await ApiService.instance.createScanRecord(files);
+        if (!mounted) return;
+        widget.onScanSubmitted?.call(createdRecord);
+        Navigator.of(context).pop(
+          ScanSubmissionResult(teethRecord: createdRecord),
+        );
       }
-      Navigator.of(context).pop(files);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('อัปโหลดและวิเคราะห์ไม่สำเร็จ: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -356,365 +401,260 @@ class _CameraScanPageState extends State<CameraScanPage>
   }
 
   // ===========================================================================
-  // 1. หน้ากล้องถ่ายภาพ 3 มุม (Camera View)
+  // 1. หน้ากล้องเต็มจอแบบคลีน (Full-Screen Native Camera Style)
   // ===========================================================================
   Widget _buildCameraScreen() {
     final currentAngle = _angles[_currentAngleIndex];
-    final capturedCount = _capturedPhotos.length;
+    final isMultiAngle = _angles.length > 1;
+    final allCaptured = _capturedPhotos.length == _angles.length;
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Top Bar
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Back Button
-                  _buildCircleIconButton(
-                    icon: Icons.chevron_left_rounded,
-                    onTap: () => Navigator.of(context).maybePop(),
-                  ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 1. Full-screen Camera Preview
+          Positioned.fill(
+            child: _buildFullScreenCameraPreview(),
+          ),
 
-                  // Step Progress Badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      'ถ่ายภาพช่องปาก ($capturedCount/${_angles.length})',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-
-                  // Flash Button
-                  _buildCircleIconButton(
-                    icon: _getFlashIcon(),
-                    isActive: _flashMode != FlashMode.off,
-                    onTap: _toggleFlash,
-                  ),
-                ],
-              ),
-            ),
-
-            // Current Angle Instruction Card
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  gradient: AppColors.gradprimary,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        currentAngle.icon,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            currentAngle.fullTitle,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            currentAngle.instruction,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.9),
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+          // 2. Clean Oval Overlay (No crosshair lines)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _OvalGuideOverlayPainter(
+                  isHorizontal: currentAngle.isHorizontalOval,
                 ),
               ),
             ),
-            const SizedBox(height: 8),
+          ),
 
-            // Camera Preview Area with Dental Guide Overlay
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(28),
-                  child: Stack(
-                    fit: StackFit.expand,
+          // 3. Minimal Floating Controls (Top & Bottom)
+          SafeArea(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // Top Bar: Close | Minimal Title Pill | Flash
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _buildCameraPreviewWidget(),
-
-                      // Mouth / Arch Guide Frame Overlay
-                      IgnorePointer(
-                        child: CustomPaint(
-                          painter: _DentalGuideOverlayPainter(
-                            angleIndex: _currentAngleIndex,
+                      _buildIconControl(
+                        icon: Icons.close_rounded,
+                        onTap: () => Navigator.of(context).maybePop(),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          isMultiAngle
+                              ? '${_currentAngleIndex + 1}/${_angles.length}  ${currentAngle.fullTitle}'
+                              : currentAngle.fullTitle,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-
-                      // Guide Label at bottom of viewfinder
-                      Positioned(
-                        bottom: 16,
-                        left: 24,
-                        right: 24,
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.6),
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: const Text(
-                              'จัดตำแหน่งฟันให้อยู่ในกรอบเส้นประและมีแสงสว่างเพียงพอ',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ),
+                      _buildIconControl(
+                        icon: _getFlashIcon(),
+                        isActive: _flashMode != FlashMode.off,
+                        onTap: _toggleFlash,
                       ),
                     ],
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 14),
 
-            // 3 Angle Slots Selector Row
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: List.generate(_angles.length, (index) {
-                  final angle = _angles[index];
-                  final photo = _capturedPhotos[index];
-                  final isSelected = _currentAngleIndex == index;
-
-                  return Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        left: index == 0 ? 0 : 6,
-                        right: index == _angles.length - 1 ? 0 : 6,
-                      ),
-                      child: GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _currentAngleIndex = index;
-                          });
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          height: 76,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: isSelected
-                                  ? const Color(0xFFAE00FF)
-                                  : (photo != null
-                                      ? const Color(0xFF16A34A)
-                                      : Colors.white30),
-                              width: isSelected ? 2.5 : 1.2,
+                // Bottom Controls: Instruction + Minimal Pills + Classic Shutter
+                Padding(
+                  padding: const EdgeInsets.only(
+                    left: 28,
+                    right: 28,
+                    bottom: 24,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Simple 1-line instruction text
+                      Text(
+                        currentAngle.instruction,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          shadows: [
+                            Shadow(
+                              color: Colors.black87,
+                              blurRadius: 8,
                             ),
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (photo != null)
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(14),
-                                  child: Image.memory(
-                                    photo.bytes,
-                                    fit: BoxFit.cover,
+                          ],
+                        ),
+                      ),
+
+                      // Minimal Angle Selector Pills (only when >1 angle)
+                      if (isMultiAngle) ...[
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(_angles.length, (index) {
+                            final angle = _angles[index];
+                            final isSelected = _currentAngleIndex == index;
+                            final isDone = _capturedPhotos.containsKey(index);
+
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              child: GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    _currentAngleIndex = index;
+                                  });
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
                                   ),
-                                ),
-                              Container(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
-                                  color: photo != null
-                                      ? Colors.black.withValues(alpha: 0.35)
-                                      : Colors.transparent,
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      photo != null
-                                          ? Icons.check_circle_rounded
-                                          : angle.icon,
-                                      size: 22,
-                                      color: photo != null
-                                          ? const Color(0xFF4ADE80)
-                                          : (isSelected
-                                              ? Colors.white
-                                              : Colors.white70),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${index + 1}. ${angle.shortTitle}',
-                                      style: TextStyle(
-                                        color: isSelected
-                                            ? Colors.white
-                                            : Colors.white70,
-                                        fontWeight: isSelected
-                                            ? FontWeight.bold
-                                            : FontWeight.normal,
-                                        fontSize: 12,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? Colors.white
+                                        : Colors.black.withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: isDone && !isSelected
+                                        ? Border.all(
+                                            color: const Color(0xFF4ADE80),
+                                            width: 1.2,
+                                          )
+                                        : null,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (isDone) ...[
+                                        Icon(
+                                          Icons.check_rounded,
+                                          size: 13,
+                                          color: isSelected
+                                              ? Colors.black
+                                              : const Color(0xFF4ADE80),
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ],
+                                      Text(
+                                        angle.shortTitle,
+                                        style: TextStyle(
+                                          color: isSelected
+                                              ? Colors.black
+                                              : Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: isSelected
+                                              ? FontWeight.bold
+                                              : FontWeight.w500,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ],
-                          ),
+                            );
+                          }),
                         ),
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-            const SizedBox(height: 16),
+                      ],
+                      const SizedBox(height: 22),
 
-            // Bottom Camera Action Bar (Gallery, Shutter, Switch Camera / Review)
-            Padding(
-              padding: const EdgeInsets.only(left: 28, right: 28, bottom: 20),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Pick from Gallery button
-                  _buildLabeledActionButton(
-                    icon: Icons.photo_library_outlined,
-                    label: 'คลังภาพ',
-                    onTap: () => _pickFromGallery(),
-                  ),
-
-                  // Shutter Button
-                  GestureDetector(
-                    onTap: _isCameraInitialized
-                        ? _takePicture
-                        : () => _pickFromGallery(),
-                    child: Container(
-                      width: 78,
-                      height: 78,
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: AppColors.gradprimary,
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFAE00FF).withValues(alpha: 0.4),
-                            blurRadius: 16,
-                            spreadRadius: 2,
+                      // Camera Action Bar: Gallery | Classic Shutter | Switch Camera / Done
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _buildIconControl(
+                            icon: Icons.photo_library_outlined,
+                            size: 48,
+                            onTap: () => _pickFromGallery(),
                           ),
+
+                          // Classic Native White Ring Shutter Button
+                          GestureDetector(
+                            onTap: _isCameraInitialized
+                                ? _takePicture
+                                : () => _pickFromGallery(),
+                            child: Container(
+                              width: 74,
+                              height: 74,
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 3.5,
+                                ),
+                              ),
+                              child: Container(
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: _isCapturing
+                                    ? const Center(
+                                        child: SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
+
+                          allCaptured
+                              ? _buildIconControl(
+                                  icon: Icons.check_rounded,
+                                  size: 48,
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  onTap: () {
+                                    setState(() {
+                                      _isReviewMode = true;
+                                    });
+                                  },
+                                )
+                              : _buildIconControl(
+                                  icon: Icons.cameraswitch_outlined,
+                                  size: 48,
+                                  onTap: _switchCamera,
+                                ),
                         ],
                       ),
-                      child: Container(
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Center(
-                          child: _isCapturing
-                              ? const SizedBox(
-                                  width: 28,
-                                  height: 28,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 3,
-                                    color: AppColors.primary,
-                                  ),
-                                )
-                              : Icon(
-                                  _isCameraInitialized
-                                      ? Icons.camera_alt_rounded
-                                      : Icons.upload_file_rounded,
-                                  color: AppColors.primary,
-                                  size: 32,
-                                ),
-                        ),
-                      ),
-                    ),
+                    ],
                   ),
-
-                  // Switch Camera or Review button
-                  capturedCount == _angles.length
-                      ? _buildLabeledActionButton(
-                          icon: Icons.check_circle_outline_rounded,
-                          label: 'ดูพรีวิว',
-                          highlight: true,
-                          onTap: () {
-                            setState(() {
-                              _isReviewMode = true;
-                            });
-                          },
-                        )
-                      : _buildLabeledActionButton(
-                          icon: Icons.cameraswitch_outlined,
-                          label: 'สลับกล้อง',
-                          onTap: _switchCamera,
-                        ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildCameraPreviewWidget() {
+  /// แสดงภาพกล้องแบบเต็มหน้าจอ (BoxFit.cover) ไม่บิดเบี้ยวและไม่มีขอบดำ
+  Widget _buildFullScreenCameraPreview() {
     if (_isInitializingCamera) {
       return const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(color: Colors.white),
-            SizedBox(height: 12),
-            Text(
-              'กำลังเปิดกล้อง...',
-              style: TextStyle(color: Colors.white70, fontSize: 14),
-            ),
-          ],
-        ),
+        child: CircularProgressIndicator(color: Colors.white),
       );
     }
 
@@ -729,51 +669,84 @@ class _CameraScanPageState extends State<CameraScanPage>
       }
 
       return Container(
-        color: const Color(0xFF1C1C1E),
-        padding: const EdgeInsets.all(24),
+        color: const Color(0xFF141416),
+        padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const Icon(
               Icons.no_photography_outlined,
-              color: Colors.white54,
-              size: 56,
+              color: Colors.white38,
+              size: 48,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             Text(
               _cameraError ?? 'ไม่พบกล้องบนอุปกรณ์นี้',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70, fontSize: 14),
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 12,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-              ),
-              onPressed: () => _pickFromGallery(),
-              icon: const Icon(Icons.photo_library_outlined),
-              label: const Text('เลือกรูปภาพจากคลังภาพ'),
+              style: const TextStyle(color: Colors.white70, fontSize: 13.5),
             ),
           ],
         ),
       );
     }
 
-    return CameraPreview(controller);
+    final previewSize = controller.value.previewSize;
+    if (previewSize == null) {
+      return CameraPreview(controller);
+    }
+
+    // ในแนวตั้ง (Portrait) previewSize.height คือความกว้าง และ previewSize.width คือความสูง
+    return SizedBox.expand(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(
+          width: previewSize.height,
+          height: previewSize.width,
+          child: CameraPreview(controller),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIconControl({
+    required IconData icon,
+    required VoidCallback onTap,
+    bool isActive = false,
+    double size = 42,
+    Color? backgroundColor,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: backgroundColor ??
+              (isActive
+                  ? Colors.white
+                  : Colors.black.withValues(alpha: 0.45)),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          icon,
+          color: isActive && backgroundColor == null
+              ? Colors.black
+              : Colors.white,
+          size: 22,
+        ),
+      ),
+    );
   }
 
   // ===========================================================================
-  // 2. หน้าตรวจสอบภาพทั้ง 3 มุมก่อนส่งวิเคราะห์ (Review & Confirm Screen)
+  // 2. หน้าตรวจสอบภาพก่อนส่งวิเคราะห์ (Review & Confirm Screen)
   // ===========================================================================
   Widget _buildReviewScreen() {
+    final isTongue = widget.mode == ScanMode.tongue;
+    final reviewTitle = isTongue
+        ? 'ตรวจสอบภาพถ่ายลิ้น'
+        : 'ตรวจสอบภาพถ่าย (${_angles.length} มุม)';
+
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
@@ -782,7 +755,6 @@ class _CameraScanPageState extends State<CameraScanPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header Bar
               Row(
                 children: [
                   GestureDetector(
@@ -809,11 +781,11 @@ class _CameraScanPageState extends State<CameraScanPage>
                       ),
                     ),
                   ),
-                  const Expanded(
+                  Expanded(
                     child: Center(
                       child: Text(
-                        'ตรวจสอบภาพถ่าย (3 มุม)',
-                        style: TextStyle(
+                        reviewTitle,
+                        style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
                           color: Colors.black,
@@ -825,17 +797,18 @@ class _CameraScanPageState extends State<CameraScanPage>
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
-                'ตรวจสอบความคมชัดของภาพถ่ายช่องปากทั้ง 3 มุม ก่อนส่งให้ AI ประมวลผล',
+              Text(
+                isTongue
+                    ? 'ตรวจสอบความคมชัดของภาพถ่ายลิ้น ก่อนส่งให้ AI ประมวลผล'
+                    : 'ตรวจสอบความคมชัดของภาพถ่ายช่องปากทั้ง ${_angles.length} มุม ก่อนส่งให้ AI ประมวลผล',
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 13.5,
                   color: Colors.black54,
                 ),
               ),
               const SizedBox(height: 20),
 
-              // 3 Captured Angle Cards
               Expanded(
                 child: ListView.separated(
                   itemCount: _angles.length,
@@ -898,7 +871,7 @@ class _CameraScanPageState extends State<CameraScanPage>
                           ClipRRect(
                             borderRadius: BorderRadius.circular(16),
                             child: SizedBox(
-                              height: 170,
+                              height: isTongue ? 260 : 170,
                               width: double.infinity,
                               child: photo != null
                                   ? Image.memory(
@@ -921,7 +894,6 @@ class _CameraScanPageState extends State<CameraScanPage>
               ),
               const SizedBox(height: 16),
 
-              // Submit to AI Button
               PrimaryAppButton(
                 text: _isSubmitting
                     ? 'กำลังส่งประมวลผลด้วย AI...'
@@ -931,7 +903,6 @@ class _CameraScanPageState extends State<CameraScanPage>
               ),
               const SizedBox(height: 10),
 
-              // Back to Camera Button
               OutlineAppButton(
                 text: 'กลับไปหน้ากล้อง',
                 padding: const EdgeInsets.symmetric(vertical: 16),
@@ -950,140 +921,51 @@ class _CameraScanPageState extends State<CameraScanPage>
       ),
     );
   }
-
-  Widget _buildCircleIconButton({
-    required IconData icon,
-    required VoidCallback onTap,
-    bool isActive = false,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: isActive
-              ? AppColors.primary
-              : Colors.white.withValues(alpha: 0.15),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          icon,
-          color: Colors.white,
-          size: 24,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLabeledActionButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    bool highlight = false,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 50,
-            height: 50,
-            decoration: BoxDecoration(
-              color: highlight
-                  ? const Color(0xFF16A34A)
-                  : Colors.white.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              icon,
-              color: Colors.white,
-              size: 24,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-/// [_DentalGuideOverlayPainter] วาดกรอบเส้นไกด์นำสายตาสำหรับจัดตำแหน่งฟันแต่ละมุม
-class _DentalGuideOverlayPainter extends CustomPainter {
-  final int angleIndex;
+/// [_OvalGuideOverlayPainter] วาดกรอบไกด์ทรงวงรีแบบคลีน (ไม่มีเส้นแกนกากบาท)
+class _OvalGuideOverlayPainter extends CustomPainter {
+  final bool isHorizontal;
 
-  const _DentalGuideOverlayPainter({required this.angleIndex});
+  const _OvalGuideOverlayPainter({required this.isHorizontal});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final overlayPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.35)
+    final scrimPaint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.32)
       ..style = PaintingStyle.fill;
 
-    // กำหนดขนาดกรอบไกด์ตามมุมที่ถ่าย (ด้านหน้าเป็นแนวกว้าง, บน/ล่างเป็นทรงโค้งเกือกม้า)
-    final double guideWidth = size.width * 0.78;
-    final double guideHeight =
-        angleIndex == 0 ? size.height * 0.42 : size.height * 0.56;
+    final double ovalWidth = isHorizontal ? size.width * 0.80 : size.width * 0.68;
+    final double ovalHeight =
+        isHorizontal ? size.height * 0.28 : size.height * 0.42;
 
-    final Rect guideRect = Rect.fromCenter(
-      center: Offset(size.width / 2, size.height / 2),
-      width: guideWidth,
-      height: guideHeight,
+    final Rect ovalRect = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height * 0.46),
+      width: ovalWidth,
+      height: ovalHeight,
     );
 
-    final RRect guideRRect = RRect.fromRectAndRadius(
-      guideRect,
-      Radius.circular(angleIndex == 0 ? 48 : 80),
-    );
-
-    // วาดพื้นหลังมืดรอบนอกกรอบไกด์
     final Path backgroundPath = Path()
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height));
-    final Path holePath = Path()..addRRect(guideRRect);
+    final Path ovalPath = Path()..addOval(ovalRect);
     final Path combinedPath = Path.combine(
       PathOperation.difference,
       backgroundPath,
-      holePath,
+      ovalPath,
     );
-    canvas.drawPath(combinedPath, overlayPaint);
 
-    // วาดเส้นขอบกรอบไกด์สีขาวม่วง
+    canvas.drawPath(combinedPath, scrimPaint);
+
     final borderPaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.85)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
+      ..strokeWidth = 2.0;
 
-    canvas.drawRRect(guideRRect, borderPaint);
-
-    // วาดเส้นกึ่งกลางช่วยเล็งแนวฟัน
-    final crosshairPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.3)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-
-    canvas.drawLine(
-      Offset(guideRect.left + 16, guideRect.center.dy),
-      Offset(guideRect.right - 16, guideRect.center.dy),
-      crosshairPaint,
-    );
-    canvas.drawLine(
-      Offset(guideRect.center.dx, guideRect.top + 16),
-      Offset(guideRect.center.dx, guideRect.bottom - 16),
-      crosshairPaint,
-    );
+    canvas.drawOval(ovalRect, borderPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _DentalGuideOverlayPainter oldDelegate) {
-    return oldDelegate.angleIndex != angleIndex;
+  bool shouldRepaint(covariant _OvalGuideOverlayPainter oldDelegate) {
+    return oldDelegate.isHorizontal != isHorizontal;
   }
 }

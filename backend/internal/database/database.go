@@ -33,13 +33,15 @@ func InitDB() *gorm.DB {
 		log.Fatalf("เชื่อมต่อ PostgreSQL ล้มเหลว: %v", err)
 	}
 
-	// ทำ AutoMigrate สร้างตารางตาม ER-Diagram
+	// ทำ AutoMigrate สร้างตารางตาม ER-Diagram (รวมตารางตรวจลิ้นแยกต่างหาก)
 	err = db.AutoMigrate(
 		&models.User{},
 		&models.Record{},
 		&models.RecordImage{},
 		&models.ToothAssessment{},
 		&models.ExportedRecord{},
+		&models.TongueRecord{},
+		&models.TongueFeature{},
 	)
 	if err != nil {
 		log.Fatalf("AutoMigrate ล้มเหลว: %v", err)

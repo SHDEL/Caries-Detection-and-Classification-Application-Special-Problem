@@ -190,7 +190,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'ตำแหน่งที่ตรวจพบทั้งหมด (${assessments.isNotEmpty ? assessments.length : 3})',
+                'ตำแหน่งที่ตรวจพบทั้งหมด (${assessments.length})',
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -221,12 +221,40 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
           if (assessments.isNotEmpty) ...[
             ...assessments.map(_buildAssessmentCard),
           ] else ...[
-            _buildDetectionCard('ฟันผุระดับปานกลาง'),
-            const SizedBox(height: 14),
-            _buildDetectionCard('ฟันผุระดับรุนแรง'),
-            const SizedBox(height: 14),
-            _buildDetectionCard('ฟันผุระดับเริ่มต้น'),
+            _buildDetectionCard('ไม่พบรอยโรคฟันผุ'),
           ],
+          const SizedBox(height: 16),
+
+          // Medical Disclaimer (Clinical Compliance)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.info_outline_rounded,
+                  color: Color(0xFFD97706),
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'ข้อจำกัดความรับผิดชอบทางการแพทย์: ผลลัพธ์นี้เป็นเพียงการคัดกรองเบื้องต้นด้วย AI เท่านั้น ไม่ใช่การวินิจฉัยโรคทางคลินิก กรุณาพบทันตแพทย์เพื่อตรวจวินิจฉัยอย่างละเอียด',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.amber.shade900,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 24),
         ],
       ),
@@ -250,7 +278,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(24),
           child: Image.network(
-            images.first.imageUrl,
+            ApiService.resolveImageUrl(images.first.imageUrl),
             fit: BoxFit.cover,
             errorBuilder: (_, error, stackTrace) =>
                 const CheckerboardBox(borderRadius: 24),
@@ -277,7 +305,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(24),
                   child: Image.network(
-                    images[index].imageUrl,
+                    ApiService.resolveImageUrl(images[index].imageUrl),
                     fit: BoxFit.cover,
                     errorBuilder: (_, error, stackTrace) =>
                         const CheckerboardBox(borderRadius: 24),
