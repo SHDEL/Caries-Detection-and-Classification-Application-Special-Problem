@@ -107,11 +107,14 @@ var AllTongueLabels = []TongueLabelEnum{
 
 // TongueRecord ผลการสแกน/ตรวจคัดกรองลิ้นแต่ละรอบ
 type TongueRecord struct {
-	ID            uint      `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID        uint      `gorm:"column:user_id;index;not null" json:"userId"`
-	ImageURL      string    `gorm:"column:image_url;type:text;not null" json:"imageUrl"`
-	DetectedCount int       `gorm:"column:detected_count;default:0" json:"detectedCount"`
-	CreatedAt     time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
+	ID                 uint      `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID             uint      `gorm:"column:user_id;index;not null" json:"userId"`
+	ImageURL           string    `gorm:"column:image_url;type:text;not null" json:"imageUrl"`
+	AnnotatedImageURL  string    `gorm:"column:annotated_image_url;type:text" json:"annotatedImageUrl"`
+	DetectedCount      int       `gorm:"column:detected_count;default:0" json:"detectedCount"`
+	DetectorConfidence float64   `gorm:"column:detector_confidence;default:0" json:"detectorConfidence"`
+	InferenceTimeMs    float64   `gorm:"column:inference_time_ms;default:0" json:"inferenceTimeMs"`
+	CreatedAt          time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 
 	// Relationships
 	User     *User           `gorm:"foreignKey:UserID" json:"user,omitempty"`
@@ -125,6 +128,7 @@ type TongueFeature struct {
 	Label          TongueLabelEnum `gorm:"column:label;type:varchar(40);not null" json:"label"`
 	IsDetected     bool            `gorm:"column:is_detected;default:false" json:"isDetected"`
 	Confidence     float64         `gorm:"column:confidence;default:0" json:"confidence"`
+	Threshold      float64         `gorm:"column:threshold;default:0.5" json:"threshold"`
 	CreatedAt      time.Time       `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 
 	TongueRecord *TongueRecord `gorm:"foreignKey:TongueRecordID" json:"tongueRecord,omitempty"`

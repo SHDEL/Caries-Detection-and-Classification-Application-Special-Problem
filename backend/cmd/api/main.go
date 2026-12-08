@@ -67,6 +67,10 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
+	// เช็กสถานะการเชื่อมต่อกับ TongueDx FastAPI Inference Service
+	r.GET("/health/tonguedx", handlers.GetTongueDxHealth)
+	r.GET("/api/v1/health/tonguedx", handlers.GetTongueDxHealth)
+
 	// Protected Routes (need token)
 	api := r.Group("/api/v1")
 	api.Use(middleware.AuthRequired())

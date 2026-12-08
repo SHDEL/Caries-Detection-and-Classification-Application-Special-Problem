@@ -2,6 +2,7 @@ import 'package:caries_scan_app/models/tongue_record_model.dart';
 import 'package:caries_scan_app/presentation/theme/app_colors.dart';
 import 'package:caries_scan_app/presentation/widgets/app_card.dart';
 import 'package:caries_scan_app/presentation/widgets/checkerboard_box.dart';
+import 'package:caries_scan_app/presentation/widgets/full_screen_image_viewer.dart';
 import 'package:caries_scan_app/services/api_service.dart';
 import 'package:flutter/material.dart';
 
@@ -26,6 +27,7 @@ class _TongueRecordDetailPageState extends State<TongueRecordDetailPage> {
   bool _isLoading = false;
   String? _errorMessage;
   TongueRecordModel? _record;
+  int _activeImageIndex = 0;
 
   @override
   void initState() {
@@ -171,22 +173,8 @@ class _TongueRecordDetailPageState extends State<TongueRecordDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Tongue Image Preview
-          SizedBox(
-            height: 250,
-            width: double.infinity,
-            child: record.imageUrl.isNotEmpty
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: Image.network(
-                      ApiService.resolveImageUrl(record.imageUrl),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          const CheckerboardBox(borderRadius: 24),
-                    ),
-                  )
-                : const CheckerboardBox(borderRadius: 24),
-          ),
+          // Tongue Image Preview (Slide ดูได้ทั้งภาพที่มีกรอบ Detect และภาพ Original + กดดูเต็มจอได้)
+          _buildImagePreview(record),
           const SizedBox(height: 24),
 
           // Summary Header
@@ -268,9 +256,136 @@ class _TongueRecordDetailPageState extends State<TongueRecordDetailPage> {
     );
   }
 
+  /// แสดงรูปภาพแบบเลื่อนซ้าย-ขวา (ภาพที่มีกรอบ Detect + ภาพต้นฉบับ) และแตะดูเต็มจอได้
+  Widget _buildImagePreview(TongueRecordModel record) {
+    final List<String> imageUrls = [];
+    final List<String> captions = [];
+
+    if (record.annotatedImageUrl.isNotEmpty) {
+      imageUrls.add(ApiService.resolveImageUrl(record.annotatedImageUrl));
+      captions.add('ภาพตรวจจับ AI');
+    }
+    if (record.imageUrl.isNotEmpty) {
+      imageUrls.add(ApiService.resolveImageUrl(record.imageUrl));
+      captions.add('ภาพต้นฉบับ');
+    }
+
+    if (imageUrls.isEmpty) {
+      return const SizedBox(
+        height: 250,
+        width: double.infinity,
+        child: CheckerboardBox(borderRadius: 24),
+      );
+    }
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 250,
+          child: PageView.builder(
+            itemCount: imageUrls.length,
+            onPageChanged: (index) {
+              setState(() {
+                _activeImageIndex = index;
+              });
+            },
+            itemBuilder: (context, index) {
+              return GestureDetector(
+                onTap: () => openFullScreenImageViewer(
+                  context,
+                  imageUrls: imageUrls,
+                  captions: captions,
+                  initialIndex: index,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: imageUrls.length > 1 ? 4.0 : 0.0,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.network(
+                          imageUrls[index],
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) =>
+                              const CheckerboardBox(borderRadius: 24),
+                        ),
+                        // ป้ายกำกับมุมซ้ายบน (ภาพตรวจจับ AI / ภาพต้นฉบับ)
+                        Positioned(
+                          top: 12,
+                          left: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              captions[index],
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        // ไอคอนขยายเต็มจอมุมขวาบน
+                        Positioned(
+                          top: 12,
+                          right: 12,
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.fullscreen_rounded,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        if (imageUrls.length > 1) ...[
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(imageUrls.length, (index) {
+              final isActive = index == _activeImageIndex;
+              return Container(
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                width: isActive ? 18 : 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: isActive ? AppColors.primary : Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              );
+            }),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildFeatureCard(TongueFeatureModel feature) {
     final detected = feature.isDetected;
-    final pct = (feature.confidence * 100).round();
+    final pct = (feature.confidence * 100).toStringAsFixed(1);
+    final threshPct = (feature.threshold * 100).round();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12.0),
@@ -315,6 +430,14 @@ class _TongueRecordDetailPageState extends State<TongueRecordDetailPage> {
                     feature.description,
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'ความน่าจะเป็น $pct% (เกณฑ์ตัดสิน $threshPct%)',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.grey.shade500,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -328,7 +451,7 @@ class _TongueRecordDetailPageState extends State<TongueRecordDetailPage> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                detected ? 'ตรวจพบ ($pct%)' : 'ไม่พบ',
+                detected ? 'ตรวจพบ' : 'ไม่พบ',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,

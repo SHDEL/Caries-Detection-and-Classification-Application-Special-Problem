@@ -3,6 +3,7 @@ import 'package:caries_scan_app/presentation/theme/app_colors.dart';
 import 'package:caries_scan_app/presentation/widgets/app_card.dart';
 import 'package:caries_scan_app/presentation/widgets/checkerboard_box.dart';
 import 'package:caries_scan_app/presentation/widgets/export_record_bottom_sheet.dart';
+import 'package:caries_scan_app/presentation/widgets/full_screen_image_viewer.dart';
 import 'package:caries_scan_app/presentation/widgets/primary_app_button.dart';
 import 'package:caries_scan_app/services/api_service.dart';
 import 'package:flutter/material.dart';
@@ -261,7 +262,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
     );
   }
 
-  /// แสดงตัวอย่างรูปภาพสแกน
+  /// แสดงตัวอย่างรูปภาพสแกน (รองรับการเลื่อนดูและแตะเพื่อดูรูปเต็มจอ)
   Widget _buildImagePreview(List<RecordImageModel> images) {
     if (images.isEmpty) {
       return const SizedBox(
@@ -271,23 +272,34 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
       );
     }
 
+    final resolvedUrls = images
+        .map((img) => ApiService.resolveImageUrl(img.imageUrl))
+        .toList();
+
     if (images.length == 1) {
-      return SizedBox(
-        height: 260,
-        width: double.infinity,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: Image.network(
-            ApiService.resolveImageUrl(images.first.imageUrl),
-            fit: BoxFit.cover,
-            errorBuilder: (_, error, stackTrace) =>
-                const CheckerboardBox(borderRadius: 24),
+      return GestureDetector(
+        onTap: () => openFullScreenImageViewer(
+          context,
+          imageUrls: resolvedUrls,
+          initialIndex: 0,
+        ),
+        child: SizedBox(
+          height: 260,
+          width: double.infinity,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Image.network(
+              resolvedUrls.first,
+              fit: BoxFit.cover,
+              errorBuilder: (_, error, stackTrace) =>
+                  const CheckerboardBox(borderRadius: 24),
+            ),
           ),
         ),
       );
     }
 
-    // กรณีมีหลายภาพ (3 ภาพ) ให้สามารถเลื่อนดูได้
+    // กรณีมีหลายภาพ (3 ภาพ) ให้สามารถเลื่อนดูได้ และแตะดูเต็มจอได้
     return Column(
       children: [
         SizedBox(
@@ -300,15 +312,22 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
               });
             },
             itemBuilder: (context, index) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(24),
-                  child: Image.network(
-                    ApiService.resolveImageUrl(images[index].imageUrl),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, error, stackTrace) =>
-                        const CheckerboardBox(borderRadius: 24),
+              return GestureDetector(
+                onTap: () => openFullScreenImageViewer(
+                  context,
+                  imageUrls: resolvedUrls,
+                  initialIndex: index,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: Image.network(
+                      resolvedUrls[index],
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, error, stackTrace) =>
+                          const CheckerboardBox(borderRadius: 24),
+                    ),
                   ),
                 ),
               );

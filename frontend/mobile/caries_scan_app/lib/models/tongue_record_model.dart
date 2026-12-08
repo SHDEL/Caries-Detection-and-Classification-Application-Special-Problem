@@ -5,6 +5,7 @@ class TongueFeatureModel {
   final String label;
   final bool isDetected;
   final double confidence;
+  final double threshold;
   final DateTime? createdAt;
 
   TongueFeatureModel({
@@ -13,6 +14,7 @@ class TongueFeatureModel {
     required this.label,
     required this.isDetected,
     required this.confidence,
+    this.threshold = 0.5,
     this.createdAt,
   });
 
@@ -77,6 +79,9 @@ class TongueFeatureModel {
       confidence: json['confidence'] is num
           ? (json['confidence'] as num).toDouble()
           : double.tryParse(json['confidence']?.toString() ?? '') ?? 0.0,
+      threshold: json['threshold'] is num
+          ? (json['threshold'] as num).toDouble()
+          : double.tryParse(json['threshold']?.toString() ?? '') ?? 0.5,
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'].toString())
           : null,
@@ -89,7 +94,10 @@ class TongueRecordModel {
   final int id;
   final int userId;
   final String imageUrl;
+  final String annotatedImageUrl;
   final int detectedCount;
+  final double detectorConfidence;
+  final double inferenceTimeMs;
   final DateTime? createdAt;
   final List<TongueFeatureModel> features;
 
@@ -97,7 +105,10 @@ class TongueRecordModel {
     required this.id,
     required this.userId,
     required this.imageUrl,
+    this.annotatedImageUrl = '',
     required this.detectedCount,
+    this.detectorConfidence = 0.0,
+    this.inferenceTimeMs = 0.0,
     this.createdAt,
     this.features = const [],
   });
@@ -111,9 +122,17 @@ class TongueRecordModel {
           ? json['userId'] as int
           : int.tryParse(json['userId']?.toString() ?? '') ?? 0,
       imageUrl: json['imageUrl'] as String? ?? '',
+      annotatedImageUrl: json['annotatedImageUrl'] as String? ?? '',
       detectedCount: json['detectedCount'] is int
           ? json['detectedCount'] as int
           : int.tryParse(json['detectedCount']?.toString() ?? '') ?? 0,
+      detectorConfidence: json['detectorConfidence'] is num
+          ? (json['detectorConfidence'] as num).toDouble()
+          : double.tryParse(json['detectorConfidence']?.toString() ?? '') ??
+              0.0,
+      inferenceTimeMs: json['inferenceTimeMs'] is num
+          ? (json['inferenceTimeMs'] as num).toDouble()
+          : double.tryParse(json['inferenceTimeMs']?.toString() ?? '') ?? 0.0,
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'].toString())
           : null,

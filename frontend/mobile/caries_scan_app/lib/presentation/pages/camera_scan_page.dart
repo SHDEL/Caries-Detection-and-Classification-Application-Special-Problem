@@ -364,10 +364,12 @@ class _CameraScanPageState extends State<CameraScanPage>
       }
     } catch (e) {
       if (!mounted) return;
+      final cleanMessage = e.toString().replaceFirst('Exception: ', '');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('อัปโหลดและวิเคราะห์ไม่สำเร็จ: $e'),
+          content: Text(cleanMessage),
           backgroundColor: Colors.redAccent,
+          duration: const Duration(seconds: 4),
         ),
       );
     } finally {

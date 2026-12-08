@@ -3,10 +3,13 @@ package handlers
 import (
 	"app-backend/internal/database"
 	"app-backend/internal/models"
+	"app-backend/internal/service"
+	"errors"
 	"fmt"
 	"math/rand"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -344,45 +347,28 @@ func CreateScanRecord(c *gin.Context) {
 }
 
 // ============================================================================
-// Tongue Screening Handlers & Mock AI (8 Labels)
+// Tongue Screening Handlers (เชื่อมต่อ TongueDx Two-Stage FastAPI 8 Labels)
 // ============================================================================
 
-// mockPredictTongue จำลองการจำแนกคุณลักษณะของลิ้นทั้ง 8 Labels พร้อมค่าความมั่นใจ
-func mockPredictTongue() ([]models.TongueFeature, int) {
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-
-	// สุ่มเลือก 1-3 คุณลักษณะที่จะตรวจพบในรอบนี้
-	targetDetected := 1 + rng.Intn(3)
-	perm := rng.Perm(len(models.AllTongueLabels))
-	detectedSet := make(map[int]bool)
-	for i := 0; i < targetDetected && i < len(perm); i++ {
-		detectedSet[perm[i]] = true
-	}
-
-	features := make([]models.TongueFeature, 0, len(models.AllTongueLabels))
-	detectedCount := 0
-
-	for idx, label := range models.AllTongueLabels {
-		isDetected := detectedSet[idx]
-		var confidence float64
-		if isDetected {
-			detectedCount++
-			confidence = 0.72 + rng.Float64()*0.24 // 72% - 96%
-		} else {
-			confidence = 0.04 + rng.Float64()*0.24 // 4% - 28% (probability ของการพบต่ำ = ปกติ)
-		}
-
-		features = append(features, models.TongueFeature{
-			Label:      label,
-			IsDetected: isDetected,
-			Confidence: confidence,
+// GetTongueDxHealth - GET /health/tonguedx ตรวจสอบสถานะการเชื่อมต่อกับ TongueDx FastAPI
+func GetTongueDxHealth(c *gin.Context) {
+	healthData, err := service.CheckTongueDxHealth()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"status":          "unreachable",
+			"tonguedxBaseUrl": service.GetTongueDxBaseURL(),
+			"error":           err.Error(),
 		})
+		return
 	}
-
-	return features, detectedCount
+	c.JSON(http.StatusOK, gin.H{
+		"status":          "connected",
+		"tonguedxBaseUrl": service.GetTongueDxBaseURL(),
+		"tonguedx":        healthData,
+	})
 }
 
-// CreateTongueRecord - POST /api/v1/tongue-records รับรูปถ่ายลิ้น -> mockPredictTongue -> บันทึกลง DB
+// CreateTongueRecord - POST /api/v1/tongue-records รับรูปถ่ายลิ้น -> ส่งเข้า TongueDx FastAPI -> บันทึกลง DB
 func CreateTongueRecord(c *gin.Context) {
 	userVal, exists := c.Get("currentUser")
 	if !exists {
@@ -397,15 +383,19 @@ func CreateTongueRecord(c *gin.Context) {
 			targetFile = files[0]
 		} else if files := form.File["image"]; len(files) > 0 {
 			targetFile = files[0]
+		} else if files := form.File["file"]; len(files) > 0 {
+			targetFile = files[0]
 		}
 	}
 	if targetFile == nil {
 		if single, err := c.FormFile("image"); err == nil && single != nil {
 			targetFile = single
+		} else if single, err := c.FormFile("file"); err == nil && single != nil {
+			targetFile = single
 		}
 	}
 	if targetFile == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "กรุณาอัปโหลดรูปภาพลิ้น (field: image หรือ images)"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "กรุณาอัปโหลดรูปภาพลิ้น (field: image, images หรือ file)"})
 		return
 	}
 
@@ -414,14 +404,83 @@ func CreateTongueRecord(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "บันทึกรูปภาพลิ้นไม่สำเร็จ: " + err.Error()})
 		return
 	}
+	// ตำแหน่งไฟล์บน Disk เช่น uploads/user1_xxx_0.jpg
+	savedDiskPath := filepath.FromSlash(strings.TrimPrefix(imageURL, "/"))
 
-	features, detectedCount := mockPredictTongue()
+	// ส่งรูปไปวิเคราะห์ที่ TongueDx FastAPI (POST /predict)
+	predictResp, err := service.PredictTongueFromFile(savedDiskPath)
+	if err != nil {
+		// ลบไฟล์รูปที่อัปโหลดทิ้งเมื่อวิเคราะห์ไม่สำเร็จ เพื่อไม่ให้ค้างในโฟลเดอร์ uploads/
+		_ = os.Remove(savedDiskPath)
+
+		var apiErr *service.TongueDxAPIError
+		if errors.As(err, &apiErr) {
+			c.JSON(apiErr.StatusCode, gin.H{
+				"error": apiErr.Message,
+				"code":  apiErr.Code,
+			})
+			return
+		}
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error": "เกิดข้อผิดพลาดในการวิเคราะห์ภาพลิ้น: " + err.Error(),
+		})
+		return
+	}
+
+	// กรณีที่ 2 ตามสเปก: ตรวจไม่พบลิ้นในภาพ (detected: false)
+	if !predictResp.Detected || len(predictResp.Detections) == 0 {
+		_ = os.Remove(savedDiskPath)
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error":    "ตรวจไม่พบลิ้นในภาพ กรุณาถ่ายภาพใหม่ให้เห็นลิ้นชัดเจนในกรอบวงรี",
+			"code":     "TONGUE_NOT_DETECTED",
+			"detected": false,
+		})
+		return
+	}
+
+	// นำผลกรอบลิ้นที่ความมั่นใจสูงสุด (detections[0]) มาบันทึกครบทั้ง 8 คลาส
+	topDet := predictResp.Detections[0]
+	features := make([]models.TongueFeature, 0, len(models.AllTongueLabels))
+	detectedCount := 0
+
+	for _, label := range models.AllTongueLabels {
+		key := string(label)
+		isDetected := topDet.Predictions[key]
+		prob := topDet.Probabilities[key]
+		thresh, hasThresh := topDet.Thresholds[key]
+		if !hasThresh {
+			thresh = 0.5
+		}
+		if isDetected {
+			detectedCount++
+		}
+
+		features = append(features, models.TongueFeature{
+			Label:      label,
+			IsDetected: isDetected,
+			Confidence: prob,
+			Threshold:  thresh,
+		})
+	}
+
+	// บันทึกภาพที่วาดกรอบตรวจจับแล้ว (annotated_image_base64) ลงโฟลเดอร์ uploads/
+	annotatedImageURL := ""
+	if predictResp.AnnotatedImageBase64 != "" {
+		if savedAnnotated, saveErr := service.SaveBase64ImageToUploads(predictResp.AnnotatedImageBase64, user.ID, "annotated"); saveErr == nil {
+			annotatedImageURL = savedAnnotated
+		}
+	}
+	// ล้าง Base64 ออกจาก struct ก่อนส่ง JSON กลับ เพื่อไม่ให้ payload มีขนาดใหญ่เกินไป
+	topDet.CropImageBase64 = ""
 
 	tongueRecord := models.TongueRecord{
-		UserID:        user.ID,
-		ImageURL:      imageURL,
-		DetectedCount: detectedCount,
-		Features:      features,
+		UserID:             user.ID,
+		ImageURL:           imageURL,
+		AnnotatedImageURL:  annotatedImageURL,
+		DetectedCount:      detectedCount,
+		DetectorConfidence: topDet.DetectorConfidence,
+		InferenceTimeMs:    predictResp.InferenceTimeMs,
+		Features:           features,
 	}
 
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
@@ -433,8 +492,10 @@ func CreateTongueRecord(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, gin.H{
-		"message": "วิเคราะห์และบันทึกผลการตรวจลิ้นสำเร็จ",
-		"data":    tongueRecord,
+		"message":   "วิเคราะห์และบันทึกผลการตรวจลิ้นสำเร็จ",
+		"data":      tongueRecord,
+		"detection": topDet,
+		"timing":    predictResp.Timing,
 	})
 }
 

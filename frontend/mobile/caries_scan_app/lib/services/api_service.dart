@@ -55,10 +55,14 @@ class ApiService {
   }
 
   /// Origin หลักของ Backend (ใช้สำหรับแสดงรูปภาพจาก /uploads)
+  /// สามารถ override ได้ด้วย --dart-define=API_ORIGIN=http://...
   static String get baseOrigin {
+    const envOrigin = String.fromEnvironment('API_ORIGIN');
+    if (envOrigin.isNotEmpty) return envOrigin;
+
     if (kIsWeb) return 'http://localhost:8080';
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://localhost:8080';
+      return 'http://10.0.2.2:8080';
     }
     return 'http://localhost:8080';
   }
@@ -174,10 +178,10 @@ class ApiService {
   }
 
   // ============================================================
-  // 3. ระบบตรวจสุขภาพลิ้น (Tongue Screening - 8 Labels)
+  // 3. ระบบตรวจสุขภาพลิ้น (Tongue Screening - TongueDx FastAPI 8 Labels)
   // ============================================================
 
-  /// อัปโหลดรูปภาพลิ้น 1 มุมเพื่อจำแนก 8 Labels ด้วย Mock AI: POST /api/v1/tongue-records
+  /// อัปโหลดรูปภาพลิ้น 1 มุมเพื่อวิเคราะห์ผ่าน TongueDx FastAPI: POST /api/v1/tongue-records
   Future<TongueRecordModel> createTongueRecord(XFile image) async {
     final bytes = await image.readAsBytes();
     final filename = image.name.isNotEmpty ? image.name : 'tongue.jpg';
@@ -186,21 +190,30 @@ class ApiService {
       'image': MultipartFile.fromBytes(bytes, filename: filename),
     });
 
-    final response = await _dio.post(
-      '/tongue-records',
-      data: formData,
-      options: Options(
-        contentType: 'multipart/form-data',
-        receiveTimeout: const Duration(seconds: 30),
-        sendTimeout: const Duration(seconds: 30),
-      ),
-    );
+    try {
+      final response = await _dio.post(
+        '/tongue-records',
+        data: formData,
+        options: Options(
+          contentType: 'multipart/form-data',
+          // เผื่อเวลา 65 วินาที ตามสเปก TongueDx FastAPI (CPU + Thread Lock Queue)
+          receiveTimeout: const Duration(seconds: 65),
+          sendTimeout: const Duration(seconds: 65),
+        ),
+      );
 
-    final data = response.data;
-    if (data is Map<String, dynamic> && data['data'] is Map<String, dynamic>) {
-      return TongueRecordModel.fromJson(data['data'] as Map<String, dynamic>);
+      final data = response.data;
+      if (data is Map<String, dynamic> && data['data'] is Map<String, dynamic>) {
+        return TongueRecordModel.fromJson(data['data'] as Map<String, dynamic>);
+      }
+      throw Exception('ไม่สามารถอ่านข้อมูลผลการตรวจลิ้นที่สร้างขึ้นได้');
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์วิเคราะห์ภาพลิ้นได้ (${e.message})');
     }
-    throw Exception('ไม่สามารถอ่านข้อมูลผลการตรวจลิ้นที่สร้างขึ้นได้');
   }
 
   /// ดึงประวัติการสแกนลิ้นทั้งหมด GET /api/v1/tongue-records
