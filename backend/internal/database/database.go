@@ -47,6 +47,10 @@ func InitDB() *gorm.DB {
 		log.Fatalf("AutoMigrate ล้มเหลว: %v", err)
 	}
 
+	// ปรับข้อจำกัดคอลัมน์เดิมของ exported_records ให้รองรับทั้งฟันและลิ้นโดยไม่ติด NOT NULL / UNIQUE เดิม
+	_ = db.Exec("ALTER TABLE exported_records ALTER COLUMN record_id DROP NOT NULL").Error
+	_ = db.Exec("DROP INDEX IF EXISTS idx_exported_records_record_id").Error
+
 	DB = db
 	fmt.Println(" เชื่อมต่อ PostgreSQL และ Migrate ตารางตาม ER-Diagram สำเร็จเรียบร้อย")
 

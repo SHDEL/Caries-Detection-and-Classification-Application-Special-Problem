@@ -64,16 +64,19 @@ type ToothAssessment struct {
 	Record *Record `gorm:"foreignKey:RecordID" json:"record,omitempty"`
 }
 
-// ExportedRecord ข้อมูลการส่งออกรายงาน (1:1 กับ Record)
+// ExportedRecord ข้อมูลการส่งออกรายงาน (รองรับทั้งผลตรวจฟันและผลตรวจลิ้น / ทั้ง pdf และ link)
 type ExportedRecord struct {
-	ID        uint      `gorm:"primaryKey;autoIncrement" json:"id"`
-	RecordID  uint      `gorm:"column:record_id;uniqueIndex;not null" json:"recordId"` // uniqueIndex เพื่อทำ 1:1
-	Type      string    `gorm:"column:type;size:50;not null" json:"type"`             // เช่น pdf, link
-	PdfURL    string    `gorm:"column:pdf_url;type:text;not null" json:"pdfUrl"`
-	ExpiresAt time.Time `gorm:"column:expires_at;not null" json:"expiresAt"`
-	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
+	ID             uint      `gorm:"primaryKey;autoIncrement" json:"id"`
+	RecordID       *uint     `gorm:"column:record_id;index" json:"recordId,omitempty"`
+	TongueRecordID *uint     `gorm:"column:tongue_record_id;index" json:"tongueRecordId,omitempty"`
+	Type           string    `gorm:"column:type;size:50;not null" json:"type"` // เช่น pdf, link
+	PdfURL         string    `gorm:"column:pdf_url;type:text" json:"pdfUrl"`
+	Token          string    `gorm:"column:token;size:128;index" json:"token,omitempty"`
+	ExpiresAt      time.Time `gorm:"column:expires_at;not null" json:"expiresAt"`
+	CreatedAt      time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 
-	Record *Record `gorm:"foreignKey:RecordID" json:"record,omitempty"`
+	Record       *Record       `gorm:"foreignKey:RecordID" json:"record,omitempty"`
+	TongueRecord *TongueRecord `gorm:"foreignKey:TongueRecordID" json:"tongueRecord,omitempty"`
 }
 
 // ============================================================================

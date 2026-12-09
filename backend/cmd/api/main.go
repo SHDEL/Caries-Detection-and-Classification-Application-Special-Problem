@@ -36,9 +36,9 @@ func main() {
 		log.Fatalf("Init Firebase Auth failed: %v", err)
 	}
 
-	// สร้างโฟลเดอร์ uploads หากยังไม่มี
-	if err := os.MkdirAll("uploads", os.ModePerm); err != nil {
-		log.Fatalf("ไม่สามารถสร้างโฟลเดอร์ uploads ได้: %v", err)
+	// สร้างโฟลเดอร์ uploads และ uploads/reports หากยังไม่มี
+	if err := os.MkdirAll("uploads/reports", os.ModePerm); err != nil {
+		log.Fatalf("ไม่สามารถสร้างโฟลเดอร์ uploads/reports ได้: %v", err)
 	}
 
 	r := gin.Default()
@@ -71,6 +71,10 @@ func main() {
 	r.GET("/health/tonguedx", handlers.GetTongueDxHealth)
 	r.GET("/api/v1/health/tonguedx", handlers.GetTongueDxHealth)
 
+	// Public Share Link Routes (สำหรับทันตแพทย์/ผู้รับลิงก์เปิดดูผ่านเว็บและดาวน์โหลด PDF)
+	r.GET("/share/report/:token", handlers.ViewSharedReport)
+	r.GET("/share/report/:token/pdf", handlers.DownloadSharedReportPDF)
+
 	// Protected Routes (need token)
 	api := r.Group("/api/v1")
 	api.Use(middleware.AuthRequired())
@@ -96,11 +100,15 @@ func main() {
 		api.GET("/records", handlers.GetHistoryRecords)
 		api.GET("/records/:id", handlers.GetRecordDetail)
 		api.POST("/records", handlers.CreateScanRecord)
+		api.POST("/records/:id/export", handlers.ExportTeethRecord)
+		api.DELETE("/records/:id/export/link", handlers.RevokeTeethShareLink)
 
 		// 3. ระบบตรวจสุขภาพลิ้น (Tongue Screening)
 		api.GET("/tongue-records", handlers.GetTongueRecords)
 		api.GET("/tongue-records/:id", handlers.GetTongueRecordDetail)
 		api.POST("/tongue-records", handlers.CreateTongueRecord)
+		api.POST("/tongue-records/:id/export", handlers.ExportTongueRecord)
+		api.DELETE("/tongue-records/:id/export/link", handlers.RevokeTongueShareLink)
 
 		// 4. อัปโหลดรูปภาพเดี่ยว/หลายไฟล์
 		api.POST("/uploads", handlers.UploadImages)

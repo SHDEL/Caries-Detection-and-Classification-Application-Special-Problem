@@ -128,6 +128,486 @@ func GetRecordDetail(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": record})
 }
 
+// ============================================================================
+// Export PDF & 7-Day Share Link Handlers (รองรับทั้งผลตรวจฟันและผลตรวจลิ้น)
+// ============================================================================
+
+type ExportRequestDTO struct {
+	Type string `json:"type"` // "pdf" หรือ "link"
+}
+
+// resolvePublicBaseURL คืนค่า Base URL สำหรับสร้างลิงก์สาธารณะ (อ่านจาก PUBLIC_BASE_URL ก่อน ถ้าไม่มีใช้ Host ที่เรียกเข้ามา)
+func resolvePublicBaseURL(c *gin.Context) string {
+	if envURL := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); envURL != "" {
+		return strings.TrimRight(envURL, "/")
+	}
+	scheme := "http"
+	if proto := c.GetHeader("X-Forwarded-Proto"); proto != "" {
+		scheme = proto
+	} else if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	host := c.GetHeader("X-Forwarded-Host")
+	if host == "" {
+		host = c.Request.Host
+	}
+	return fmt.Sprintf("%s://%s", scheme, host)
+}
+
+// ExportTeethRecord - POST /api/v1/records/:id/export รองรับทั้ง type="pdf" และ type="link"
+func ExportTeethRecord(c *gin.Context) {
+	userVal, exists := c.Get("currentUser")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	user := userVal.(models.User)
+
+	var req ExportRequestDTO
+	_ = c.ShouldBindJSON(&req)
+	exportType := strings.ToLower(strings.TrimSpace(req.Type))
+	if exportType == "" {
+		exportType = "pdf"
+	}
+
+	id := c.Param("id")
+	var record models.Record
+	err := database.DB.Where("id = ? AND user_id = ?", id, user.ID).
+		Preload("RecordImages").
+		Preload("ToothAssessments").
+		First(&record).Error
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "ไม่พบข้อมูลผลการตรวจฟันที่ต้องการส่งออก"})
+		return
+	}
+
+	if exportType == "link" {
+		var linkExport models.ExportedRecord
+		findErr := database.DB.Where("record_id = ? AND type = ?", record.ID, "link").
+			Order("created_at DESC").
+			First(&linkExport).Error
+
+		if findErr != nil || linkExport.Token == "" || linkExport.ExpiresAt.Before(time.Now()) {
+			token, tokErr := service.GenerateShareToken()
+			if tokErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "สุ่ม Token สำหรับแชร์ลิงก์ไม่สำเร็จ"})
+				return
+			}
+			recID := record.ID
+			expiresAt := time.Now().Add(7 * 24 * time.Hour)
+
+			if findErr == nil && linkExport.ID != 0 {
+				linkExport.Token = token
+				linkExport.ExpiresAt = expiresAt
+				if saveErr := database.DB.Save(&linkExport).Error; saveErr != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "อัปเดตลิงก์แชร์ไม่สำเร็จ: " + saveErr.Error()})
+					return
+				}
+			} else {
+				linkExport = models.ExportedRecord{
+					RecordID:  &recID,
+					Type:      "link",
+					Token:     token,
+					ExpiresAt: expiresAt,
+				}
+				if saveErr := database.DB.Create(&linkExport).Error; saveErr != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "บันทึกลิงก์แชร์ไม่สำเร็จ: " + saveErr.Error()})
+					return
+				}
+			}
+		}
+
+		shareURL := fmt.Sprintf("%s/share/report/%s", resolvePublicBaseURL(c), linkExport.Token)
+		c.JSON(http.StatusOK, gin.H{
+			"message":    "สร้างลิงก์สำหรับแชร์รายงานสำเร็จ (หมดอายุใน 7 วัน)",
+			"exportType": "link",
+			"shareUrl":   shareURL,
+			"token":      linkExport.Token,
+			"expiresAt":  linkExport.ExpiresAt,
+			"data":       linkExport,
+		})
+		return
+	}
+
+	// กรณี exportType == "pdf"
+	var exported models.ExportedRecord
+	err = database.DB.Where("record_id = ? AND type = ?", record.ID, "pdf").
+		Order("created_at DESC").
+		First(&exported).Error
+
+	needGenerate := true
+	if err == nil && strings.HasPrefix(exported.PdfURL, "/uploads/reports/") && exported.ExpiresAt.After(time.Now()) {
+		diskPath := filepath.FromSlash(strings.TrimPrefix(exported.PdfURL, "/"))
+		if _, statErr := os.Stat(diskPath); statErr == nil {
+			needGenerate = false
+		}
+	}
+
+	if needGenerate {
+		pdfURL, genErr := service.GenerateTeethReportPDF(record, user)
+		if genErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "สร้างไฟล์รายงาน PDF ไม่สำเร็จ: " + genErr.Error()})
+			return
+		}
+
+		recID := record.ID
+		expiresAt := time.Now().Add(7 * 24 * time.Hour)
+		if err == nil && exported.ID != 0 {
+			exported.PdfURL = pdfURL
+			exported.ExpiresAt = expiresAt
+			_ = database.DB.Save(&exported).Error
+		} else {
+			exported = models.ExportedRecord{
+				RecordID:  &recID,
+				Type:      "pdf",
+				PdfURL:    pdfURL,
+				ExpiresAt: expiresAt,
+			}
+			if saveErr := database.DB.Create(&exported).Error; saveErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "บันทึกประวัติการส่งออก PDF ไม่สำเร็จ: " + saveErr.Error()})
+				return
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":    "สร้างไฟล์รายงาน PDF สำเร็จ",
+		"exportType": "pdf",
+		"pdfUrl":     exported.PdfURL,
+		"data":       exported,
+	})
+}
+
+// ExportTongueRecord - POST /api/v1/tongue-records/:id/export รองรับทั้ง type="pdf" และ type="link"
+func ExportTongueRecord(c *gin.Context) {
+	userVal, exists := c.Get("currentUser")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	user := userVal.(models.User)
+
+	var req ExportRequestDTO
+	_ = c.ShouldBindJSON(&req)
+	exportType := strings.ToLower(strings.TrimSpace(req.Type))
+	if exportType == "" {
+		exportType = "pdf"
+	}
+
+	id := c.Param("id")
+	var record models.TongueRecord
+	err := database.DB.Where("id = ? AND user_id = ?", id, user.ID).
+		Preload("Features").
+		First(&record).Error
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "ไม่พบข้อมูลผลการตรวจลิ้นที่ต้องการส่งออก"})
+		return
+	}
+
+	if exportType == "link" {
+		var linkExport models.ExportedRecord
+		findErr := database.DB.Where("tongue_record_id = ? AND type = ?", record.ID, "link").
+			Order("created_at DESC").
+			First(&linkExport).Error
+
+		if findErr != nil || linkExport.Token == "" || linkExport.ExpiresAt.Before(time.Now()) {
+			token, tokErr := service.GenerateShareToken()
+			if tokErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "สุ่ม Token สำหรับแชร์ลิงก์ไม่สำเร็จ"})
+				return
+			}
+			tngID := record.ID
+			expiresAt := time.Now().Add(7 * 24 * time.Hour)
+
+			if findErr == nil && linkExport.ID != 0 {
+				linkExport.Token = token
+				linkExport.ExpiresAt = expiresAt
+				if saveErr := database.DB.Save(&linkExport).Error; saveErr != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "อัปเดตลิงก์แชร์ไม่สำเร็จ: " + saveErr.Error()})
+					return
+				}
+			} else {
+				linkExport = models.ExportedRecord{
+					TongueRecordID: &tngID,
+					Type:           "link",
+					Token:          token,
+					ExpiresAt:      expiresAt,
+				}
+				if saveErr := database.DB.Create(&linkExport).Error; saveErr != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "บันทึกลิงก์แชร์ไม่สำเร็จ: " + saveErr.Error()})
+					return
+				}
+			}
+		}
+
+		shareURL := fmt.Sprintf("%s/share/report/%s", resolvePublicBaseURL(c), linkExport.Token)
+		c.JSON(http.StatusOK, gin.H{
+			"message":    "สร้างลิงก์สำหรับแชร์รายงานสำเร็จ (หมดอายุใน 7 วัน)",
+			"exportType": "link",
+			"shareUrl":   shareURL,
+			"token":      linkExport.Token,
+			"expiresAt":  linkExport.ExpiresAt,
+			"data":       linkExport,
+		})
+		return
+	}
+
+	var exported models.ExportedRecord
+	err = database.DB.Where("tongue_record_id = ? AND type = ?", record.ID, "pdf").
+		Order("created_at DESC").
+		First(&exported).Error
+
+	needGenerate := true
+	if err == nil && strings.HasPrefix(exported.PdfURL, "/uploads/reports/") && exported.ExpiresAt.After(time.Now()) {
+		diskPath := filepath.FromSlash(strings.TrimPrefix(exported.PdfURL, "/"))
+		if _, statErr := os.Stat(diskPath); statErr == nil {
+			needGenerate = false
+		}
+	}
+
+	if needGenerate {
+		pdfURL, genErr := service.GenerateTongueReportPDF(record, user)
+		if genErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "สร้างไฟล์รายงาน PDF ลิ้นไม่สำเร็จ: " + genErr.Error()})
+			return
+		}
+
+		tngID := record.ID
+		expiresAt := time.Now().Add(7 * 24 * time.Hour)
+		if err == nil && exported.ID != 0 {
+			exported.PdfURL = pdfURL
+			exported.ExpiresAt = expiresAt
+			_ = database.DB.Save(&exported).Error
+		} else {
+			exported = models.ExportedRecord{
+				TongueRecordID: &tngID,
+				Type:           "pdf",
+				PdfURL:         pdfURL,
+				ExpiresAt:      expiresAt,
+			}
+			if saveErr := database.DB.Create(&exported).Error; saveErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "บันทึกประวัติการส่งออก PDF ลิ้นไม่สำเร็จ: " + saveErr.Error()})
+				return
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":    "สร้างไฟล์รายงาน PDF สำเร็จ",
+		"exportType": "pdf",
+		"pdfUrl":     exported.PdfURL,
+		"data":       exported,
+	})
+}
+
+// RevokeTeethShareLink - DELETE /api/v1/records/:id/export/link ยกเลิกลิงก์แชร์รายงานฟันทันที
+func RevokeTeethShareLink(c *gin.Context) {
+	userVal, exists := c.Get("currentUser")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	user := userVal.(models.User)
+
+	id := c.Param("id")
+	var record models.Record
+	if err := database.DB.Where("id = ? AND user_id = ?", id, user.ID).First(&record).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "ไม่พบข้อมูลผลการตรวจฟัน"})
+		return
+	}
+
+	res := database.DB.Where("record_id = ? AND type = ?", record.ID, "link").Delete(&models.ExportedRecord{})
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ยกเลิกลิงก์แชร์ไม่สำเร็จ"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "ยกเลิกลิงก์แชร์รายงานเรียบร้อยแล้ว",
+		"revoked": res.RowsAffected > 0,
+	})
+}
+
+// RevokeTongueShareLink - DELETE /api/v1/tongue-records/:id/export/link ยกเลิกลิงก์แชร์รายงานลิ้นทันที
+func RevokeTongueShareLink(c *gin.Context) {
+	userVal, exists := c.Get("currentUser")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	user := userVal.(models.User)
+
+	id := c.Param("id")
+	var record models.TongueRecord
+	if err := database.DB.Where("id = ? AND user_id = ?", id, user.ID).First(&record).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "ไม่พบข้อมูลผลการตรวจลิ้น"})
+		return
+	}
+
+	res := database.DB.Where("tongue_record_id = ? AND type = ?", record.ID, "link").Delete(&models.ExportedRecord{})
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ยกเลิกลิงก์แชร์ไม่สำเร็จ"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "ยกเลิกลิงก์แชร์รายงานเรียบร้อยแล้ว",
+		"revoked": res.RowsAffected > 0,
+	})
+}
+
+// ViewSharedReport - GET /share/report/:token หน้าเว็บ HTML สาธารณะสำหรับดูรายงานที่แชร์ (ไม่ต้องใช้ Auth Token)
+func ViewSharedReport(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("token"))
+	c.Header("Content-Type", "text/html; charset=utf-8")
+
+	if token == "" {
+		c.Status(http.StatusGone)
+		_ = service.RenderExpiredReportHTML(c.Writer)
+		return
+	}
+
+	var exported models.ExportedRecord
+	err := database.DB.Where("token = ? AND type = ?", token, "link").First(&exported).Error
+	if err != nil || time.Now().After(exported.ExpiresAt) {
+		c.Status(http.StatusGone)
+		_ = service.RenderExpiredReportHTML(c.Writer)
+		return
+	}
+
+	// กรณีเป็นรายงานฟัน
+	if exported.RecordID != nil {
+		var record models.Record
+		err := database.DB.Preload("User").
+			Preload("RecordImages").
+			Preload("ToothAssessments").
+			First(&record, *exported.RecordID).Error
+		if err != nil {
+			c.Status(http.StatusGone)
+			_ = service.RenderExpiredReportHTML(c.Writer)
+			return
+		}
+		var user models.User
+		if record.User != nil {
+			user = *record.User
+		}
+		viewData := service.BuildTeethShareViewData(record, user, exported.Token, exported.ExpiresAt)
+		c.Status(http.StatusOK)
+		_ = service.RenderSharedReportHTML(c.Writer, viewData)
+		return
+	}
+
+	// กรณีเป็นรายงานลิ้น
+	if exported.TongueRecordID != nil {
+		var record models.TongueRecord
+		err := database.DB.Preload("User").
+			Preload("Features").
+			First(&record, *exported.TongueRecordID).Error
+		if err != nil {
+			c.Status(http.StatusGone)
+			_ = service.RenderExpiredReportHTML(c.Writer)
+			return
+		}
+		var user models.User
+		if record.User != nil {
+			user = *record.User
+		}
+		viewData := service.BuildTongueShareViewData(record, user, exported.Token, exported.ExpiresAt)
+		c.Status(http.StatusOK)
+		_ = service.RenderSharedReportHTML(c.Writer, viewData)
+		return
+	}
+
+	c.Status(http.StatusGone)
+	_ = service.RenderExpiredReportHTML(c.Writer)
+}
+
+// DownloadSharedReportPDF - GET /share/report/:token/pdf ดาวน์โหลดไฟล์ PDF จากหน้าเว็บ Share Link
+func DownloadSharedReportPDF(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("token"))
+	var exported models.ExportedRecord
+	err := database.DB.Where("token = ? AND type = ?", token, "link").First(&exported).Error
+	if token == "" || err != nil || time.Now().After(exported.ExpiresAt) {
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.Status(http.StatusGone)
+		_ = service.RenderExpiredReportHTML(c.Writer)
+		return
+	}
+
+	if exported.RecordID != nil {
+		var record models.Record
+		if err := database.DB.Preload("User").Preload("RecordImages").Preload("ToothAssessments").First(&record, *exported.RecordID).Error; err != nil {
+			c.String(http.StatusNotFound, "Report data not found")
+			return
+		}
+		var user models.User
+		if record.User != nil {
+			user = *record.User
+		}
+
+		// ใช้ไฟล์ PDF เดิมถ้ามีอยู่บนดิสก์ หรือสร้างใหม่ทันที
+		var pdfExp models.ExportedRecord
+		diskPath := ""
+		if findErr := database.DB.Where("record_id = ? AND type = ?", record.ID, "pdf").Order("created_at DESC").First(&pdfExp).Error; findErr == nil {
+			if strings.HasPrefix(pdfExp.PdfURL, "/uploads/reports/") {
+				candidate := filepath.FromSlash(strings.TrimPrefix(pdfExp.PdfURL, "/"))
+				if _, statErr := os.Stat(candidate); statErr == nil {
+					diskPath = candidate
+				}
+			}
+		}
+		if diskPath == "" {
+			pdfURL, genErr := service.GenerateTeethReportPDF(record, user)
+			if genErr != nil {
+				c.String(http.StatusInternalServerError, "Failed to generate PDF report")
+				return
+			}
+			diskPath = filepath.FromSlash(strings.TrimPrefix(pdfURL, "/"))
+		}
+
+		downloadName := fmt.Sprintf("Dental_Caries_Report_%04d.pdf", record.ID)
+		c.FileAttachment(diskPath, downloadName)
+		return
+	}
+
+	if exported.TongueRecordID != nil {
+		var record models.TongueRecord
+		if err := database.DB.Preload("User").Preload("Features").First(&record, *exported.TongueRecordID).Error; err != nil {
+			c.String(http.StatusNotFound, "Report data not found")
+			return
+		}
+		var user models.User
+		if record.User != nil {
+			user = *record.User
+		}
+
+		var pdfExp models.ExportedRecord
+		diskPath := ""
+		if findErr := database.DB.Where("tongue_record_id = ? AND type = ?", record.ID, "pdf").Order("created_at DESC").First(&pdfExp).Error; findErr == nil {
+			if strings.HasPrefix(pdfExp.PdfURL, "/uploads/reports/") {
+				candidate := filepath.FromSlash(strings.TrimPrefix(pdfExp.PdfURL, "/"))
+				if _, statErr := os.Stat(candidate); statErr == nil {
+					diskPath = candidate
+				}
+			}
+		}
+		if diskPath == "" {
+			pdfURL, genErr := service.GenerateTongueReportPDF(record, user)
+			if genErr != nil {
+				c.String(http.StatusInternalServerError, "Failed to generate PDF report")
+				return
+			}
+			diskPath = filepath.FromSlash(strings.TrimPrefix(pdfURL, "/"))
+		}
+
+		downloadName := fmt.Sprintf("Tongue_Health_Report_%04d.pdf", record.ID)
+		c.FileAttachment(diskPath, downloadName)
+		return
+	}
+
+	c.String(http.StatusNotFound, "Report not found")
+}
+
 // BoundingBox พิกัดกรอบรอยโรคแบบ Normalized (0.0 - 1.0)
 type BoundingBox struct {
 	X      float64 `json:"x"`
