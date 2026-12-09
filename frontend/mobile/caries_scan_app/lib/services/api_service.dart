@@ -237,4 +237,137 @@ class ApiService {
     }
     throw Exception('ไม่พบข้อมูลผลการตรวจลิ้น ID: $id');
   }
+
+  // ============================================================
+  // 4. ระบบส่งออกรายงาน (Export PDF)
+  // ============================================================
+
+  /// ขอสร้างไฟล์ PDF สำหรับผลการตรวจฟัน: POST /api/v1/records/:id/export
+  Future<String> exportTeethRecordPdf(int recordId) async {
+    try {
+      final response = await _dio.post(
+        '/records/$recordId/export',
+        data: {'type': 'pdf'},
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic> && data['pdfUrl'] is String) {
+        final pdfUrl = data['pdfUrl'] as String;
+        if (pdfUrl.isNotEmpty) {
+          return resolveImageUrl(pdfUrl);
+        }
+      }
+      throw Exception('เซิร์ฟเวอร์ไม่ได้ส่ง URL ของไฟล์ PDF กลับมา');
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('สร้างรายงาน PDF ไม่สำเร็จ (${e.message})');
+    }
+  }
+
+  /// ขอสร้างไฟล์ PDF สำหรับผลการตรวจลิ้น: POST /api/v1/tongue-records/:id/export
+  Future<String> exportTongueRecordPdf(int tongueRecordId) async {
+    try {
+      final response = await _dio.post(
+        '/tongue-records/$tongueRecordId/export',
+        data: {'type': 'pdf'},
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic> && data['pdfUrl'] is String) {
+        final pdfUrl = data['pdfUrl'] as String;
+        if (pdfUrl.isNotEmpty) {
+          return resolveImageUrl(pdfUrl);
+        }
+      }
+      throw Exception('เซิร์ฟเวอร์ไม่ได้ส่ง URL ของไฟล์ PDF กลับมา');
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('สร้างรายงาน PDF ไม่สำเร็จ (${e.message})');
+    }
+  }
+
+  /// ขอสร้างลิงก์แชร์รายงานฟัน (หมดอายุใน 7 วัน): POST /api/v1/records/:id/export (type=link)
+  Future<String> createTeethShareLink(int recordId) async {
+    try {
+      final response = await _dio.post(
+        '/records/$recordId/export',
+        data: {'type': 'link'},
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic> && data['shareUrl'] is String) {
+        final shareUrl = data['shareUrl'] as String;
+        if (shareUrl.isNotEmpty) return shareUrl;
+      }
+      throw Exception('เซิร์ฟเวอร์ไม่ได้ส่งลิงก์แชร์กลับมา');
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('สร้างลิงก์แชร์ไม่สำเร็จ (${e.message})');
+    }
+  }
+
+  /// ขอสร้างลิงก์แชร์รายงานลิ้น (หมดอายุใน 7 วัน): POST /api/v1/tongue-records/:id/export (type=link)
+  Future<String> createTongueShareLink(int tongueRecordId) async {
+    try {
+      final response = await _dio.post(
+        '/tongue-records/$tongueRecordId/export',
+        data: {'type': 'link'},
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic> && data['shareUrl'] is String) {
+        final shareUrl = data['shareUrl'] as String;
+        if (shareUrl.isNotEmpty) return shareUrl;
+      }
+      throw Exception('เซิร์ฟเวอร์ไม่ได้ส่งลิงก์แชร์กลับมา');
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('สร้างลิงก์แชร์ไม่สำเร็จ (${e.message})');
+    }
+  }
+
+  /// ยกเลิกลิงก์แชร์รายงานฟัน: DELETE /api/v1/records/:id/export/link
+  Future<bool> revokeTeethShareLink(int recordId) async {
+    try {
+      final response = await _dio.delete('/records/$recordId/export/link');
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        return data['revoked'] == true;
+      }
+      return false;
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('ยกเลิกลิงก์แชร์ไม่สำเร็จ (${e.message})');
+    }
+  }
+
+  /// ยกเลิกลิงก์แชร์รายงานลิ้น: DELETE /api/v1/tongue-records/:id/export/link
+  Future<bool> revokeTongueShareLink(int tongueRecordId) async {
+    try {
+      final response =
+          await _dio.delete('/tongue-records/$tongueRecordId/export/link');
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        return data['revoked'] == true;
+      }
+      return false;
+    } on DioException catch (e) {
+      final respData = e.response?.data;
+      if (respData is Map<String, dynamic> && respData['error'] is String) {
+        throw Exception(respData['error'] as String);
+      }
+      throw Exception('ยกเลิกลิงก์แชร์ไม่สำเร็จ (${e.message})');
+    }
+  }
 }

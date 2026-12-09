@@ -2,8 +2,11 @@ import 'package:caries_scan_app/models/tongue_record_model.dart';
 import 'package:caries_scan_app/presentation/theme/app_colors.dart';
 import 'package:caries_scan_app/presentation/widgets/app_card.dart';
 import 'package:caries_scan_app/presentation/widgets/checkerboard_box.dart';
+import 'package:caries_scan_app/presentation/widgets/export_record_bottom_sheet.dart';
 import 'package:caries_scan_app/presentation/widgets/full_screen_image_viewer.dart';
+import 'package:caries_scan_app/presentation/widgets/primary_app_button.dart';
 import 'package:caries_scan_app/services/api_service.dart';
+import 'package:caries_scan_app/services/pdf_export_service.dart';
 import 'package:flutter/material.dart';
 
 /// [TongueRecordDetailPage] หน้ารายละเอียดผลการตรวจสุขภาพลิ้นทั้ง 8 Labels
@@ -117,6 +120,30 @@ class _TongueRecordDetailPageState extends State<TongueRecordDetailPage> {
               const SizedBox(height: 20),
 
               Expanded(child: _buildBody()),
+
+              // Export Button using PrimaryAppButton
+              PrimaryAppButton(
+                text: 'Export this record',
+                padding: const EdgeInsets.symmetric(vertical: 20),
+                onPressed: (_record == null && widget.tongueRecordId == null)
+                    ? null
+                    : () {
+                        final targetId = _record?.id ?? widget.tongueRecordId!;
+                        showExportRecordBottomSheet(
+                          context,
+                          recordTitle: title,
+                          onSavePdf: () =>
+                              PdfExportService.exportAndShareTonguePdf(
+                                targetId,
+                              ),
+                          onCopyLink: () =>
+                              PdfExportService.copyTongueShareLink(targetId),
+                          onRevokeLink: () =>
+                              PdfExportService.revokeTongueShareLink(targetId),
+                        );
+                      },
+              ),
+              const SizedBox(height: 12),
             ],
           ),
         ),

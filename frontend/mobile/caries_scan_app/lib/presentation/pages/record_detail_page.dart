@@ -6,6 +6,7 @@ import 'package:caries_scan_app/presentation/widgets/export_record_bottom_sheet.
 import 'package:caries_scan_app/presentation/widgets/full_screen_image_viewer.dart';
 import 'package:caries_scan_app/presentation/widgets/primary_app_button.dart';
 import 'package:caries_scan_app/services/api_service.dart';
+import 'package:caries_scan_app/services/pdf_export_service.dart';
 import 'package:flutter/material.dart';
 
 /// [RecordDetailPage] หน้ารายละเอียดผลการตรวจ (ดึงข้อมูลผ่าน GET /api/v1/records/:id)
@@ -127,12 +128,21 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
               PrimaryAppButton(
                 text: 'Export this record',
                 padding: const EdgeInsets.symmetric(vertical: 20),
-                onPressed: () {
-                  showExportRecordBottomSheet(
-                    context,
-                    recordTitle: title,
-                  );
-                },
+                onPressed: (_record == null && widget.recordId == null)
+                    ? null
+                    : () {
+                        final targetId = _record?.id ?? widget.recordId!;
+                        showExportRecordBottomSheet(
+                          context,
+                          recordTitle: title,
+                          onSavePdf: () =>
+                              PdfExportService.exportAndShareTeethPdf(targetId),
+                          onCopyLink: () =>
+                              PdfExportService.copyTeethShareLink(targetId),
+                          onRevokeLink: () =>
+                              PdfExportService.revokeTeethShareLink(targetId),
+                        );
+                      },
               ),
               const SizedBox(height: 12),
             ],
